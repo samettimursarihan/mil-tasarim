@@ -47,13 +47,14 @@ geri yükleyebilirsiniz.
 **Komut satırı:** Sonuçlar `cikti/` klasörüne yazılır.
 
 ```bash
-python -m shaft_sizing examples/tasarim_cad.yaml --pdf --step
+python -m shaft_sizing examples/tasarim_rijitlik.yaml --pdf --step
 ```
 
 ## Örnek sonuç
 
-[examples/tasarim_cad.yaml](examples/tasarim_cad.yaml): 5 kW, 1000 d/dk, St 50
-çeliği (Re = 295 MPa), hedef emniyet katsayısı 2, hedef rulman ömrü 20.000 saat.
+[examples/tasarim_rijitlik.yaml](examples/tasarim_rijitlik.yaml): 5 kW, 1000 d/dk,
+St 50 çeliği (Re = 295 MPa), hedef emniyet katsayısı 2, hedef rulman ömrü 20.000
+saat, 2,0 kg dişli ve 1,5 kg kaplin.
 
 | Büyüklük | Sonuç |
 |---|---|
@@ -61,24 +62,17 @@ python -m shaft_sizing examples/tasarim_cad.yaml --pdf --step
 | En düşük yorulma emniyet katsayısı | 6,295 (dişli feder yuvası, Ø30) |
 | Rulmanlar (A / B) | 6005 / 6005, hesaplanan ömür 214.103 saat |
 | Dişli federi / kaplin federi | 8×7×22 / 6×6×28 mm, form A |
-| Milin kütlesi | 1,5006 kg |
-| Genel sonuç | **UYGUN** (1 uyarı, 4 not) |
+| En büyük sehim | 22,40 µm (sağ uç), sınır 100 µm |
+| Birinci kritik devir | 29.729 d/dk, n/n_kr = 0,0336 |
+| Burulma | **Uyarı:** ortalama 0,0126, en büyük 0,0256 rad/m (Ø22 kademesi); önerilen sınır 0,005 rad/m |
+| Milin hacmi / kütlesi | 191.154,0 mm³ / 1,5006 kg |
+| Genel sonuç | **UYGUN** (2 uyarı, 4 not) |
 
 Üretilen dosyalar: [PDF rapor](docs/ornek_rapor.pdf) · [STEP modeli](docs/ornek_mil.step)
 
-### Rijitlik
+### Rijitlik sekmesi
 
-[examples/tasarim_rijitlik.yaml](examples/tasarim_rijitlik.yaml): aynı mil, 2,0 kg
-dişli ve 1,5 kg kaplin ile.
-
-| Büyüklük | Sonuç | Sınır |
-|---|---|---|
-| En büyük sehim | 22,40 µm (sağ uç) | 100 µm |
-| En büyük eğim | 2,879·10⁻⁴ rad (A yatağı) | 0,001 rad |
-| Kritik devirler | 29.729 / 56.217 / 398.260 d/dk | n/n_kr 0,85–1,25 dışında |
-| En büyük burulma | 0,0256 rad/m (Ø22 kademesi) | 0,005 rad/m, aşılıyor (yalnız uyarı) |
-
-![Rijitlik sekmesi: karar, özet tablo ve kritik devirler](docs/arayuz_rijitlik.png)
+![Rijitlik sekmesi: karar, özet tablo, kritik devirler ve sehim eğrisi](docs/arayuz_rijitlik.png)
 
 ### Grafikler
 
@@ -113,7 +107,7 @@ python -m pytest
 ```
 
 Testler hesapların seçilen yönteme uyduğunu gösterir; sonuçlar deneyle ya da
-sonlu elemanlar analiziyle karşılaştırılmamıştır.
+üç boyutlu sonlu elemanlar analiziyle karşılaştırılmamıştır.
 
 ## Sınırlar
 

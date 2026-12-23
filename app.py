@@ -28,7 +28,7 @@ from shaft_sizing.input_loader import InputError, parse_input
 from shaft_sizing.pipeline import Analysis, create_plots, write_pdf
 from shaft_sizing.report import STAGE1_COLUMNS, fmt, print_report, side_label, stage1_row
 from shaft_sizing.selection_report import PART_COLUMNS, failure_reasons, part_rows, print_selection_report
-from shaft_sizing.stiffness import tr_int
+from shaft_sizing.stiffness import NOT_COMPUTED, tr_int
 from shaft_sizing.stiffness_report import (
     CRITICAL_COLUMNS,
     STIFFNESS_COLUMNS,
@@ -44,6 +44,8 @@ TMP_PREFIX = "mil_arayuz_"
 LEFTOVER_AGE_S = 2 * 24 * 3600
 CATALOG_WARNING = ("Tasarım dosyasındaki rulman kataloğu yolu ('bearings_design.catalog') kullanılmadı. Arayüz, dosyada "
                    "yazan yolları açmaz; hesap paketteki katalogla yapıldı.")
+
+MASSES_NEEDED = "Rijitlik hesabı için dişli ve kaplin kütlesini girin (yoksa 0 yazın)."
 
 # Streamlit'in yükleme kutusundaki İngilizce yazıları Türkçeleştirir ve yedi sekmeyi panele sığdırır.
 CSS = """<style>
@@ -244,8 +246,8 @@ def render_form() -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- hesap
 
-def digest_of(data: dict[str, Any]) -> str:
-    text = json.dumps([data, STATE.stem], sort_keys=True, ensure_ascii=False)
+def digest_of(data: dict[str, Any], pending: bool) -> str:
+    text = json.dumps([data, pending, STATE.stem], sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -260,11 +262,12 @@ def discard_results() -> None:
 def compute(form: dict[str, Any]) -> dict[str, Any]:
     """Güncel girdinin sonucu. Girdi değişmediyse saklanan sonucu döndürür."""
     data = fd.form_to_data(form)
-    digest = digest_of(data)
+    pending = fd.stiffness_pending(form)
+    digest = digest_of(data, pending)
     if STATE.result is not None and STATE.result["digest"] == digest:
         return STATE.result
     discard_results()
-    analysis = Analysis(parse_input(data)).run()
+    analysis = Analysis(parse_input(data), stiffness_pending=pending).run()
     folder = Path(STATE.tmp.name) / digest[:16]
     STATE.result = {"digest": digest, "data": data, "analysis": analysis, "folder": folder, "stem": STATE.stem,
                     "images": create_plots(analysis, folder, STATE.stem)}
@@ -297,7 +300,7 @@ def render_header(a: Analysis, model) -> None:
         st.info("**Uygunluk kontrolü yapılmadı** (yalnızca 1. aşama)")
     elif a.overall.startswith(STATUS_FAIL):
         st.error(f"### GENEL SONUÇ: {a.overall}")
-    elif "eksik" in a.overall:
+    elif "eksik" in a.overall or NOT_COMPUTED in a.overall:
         st.warning(f"### GENEL SONUÇ: {a.overall}")
     else:
         st.success(f"### GENEL SONUÇ: {a.overall}")
@@ -482,6 +485,8 @@ def main() -> None:
 
     save_slot.download_button("Tasarımı kaydet", fd.dump_yaml(result["data"]), f"{result['stem']}.yaml",
                               "application/yaml", key="get_yaml", on_click="ignore", width="stretch")
+    if result["analysis"].stiffness_pending:
+        st.info(MASSES_NEEDED)
     # Üst bölüm ve sekmeler, yeni üretilen STEP'in uyarılarını da göstersin diye dosyalardan sonra dolar
     header = st.container()
     render_files(result)

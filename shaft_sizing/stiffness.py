@@ -20,6 +20,7 @@ from .selection import STATUS_OK
 
 MIN_ELEMENTS = 60        # en büyük eleman boyu = mil boyu / MIN_ELEMENTS
 MODE_COUNT = 3
+NOT_COMPUTED = "rijitlik hesaplanmadı"
 LIMIT_TOL = 1e-9         # sınır karşılaştırmalarında bağıl tolerans
 RPM = 60.0 / (2.0 * math.pi)
 
@@ -387,6 +388,13 @@ def analyze_stiffness(inp: ShaftInput, res: ShaftResult, max_length: float | Non
         places=(("A yatağı", xa), ("B yatağı", xb), ("dişli", xg), ("kaplin", xc), ("sol uç", start),
                 ("sağ uç", end)),
     )
+
+
+def mark_not_computed(overall: str) -> str:
+    """Genel sonuca 'rijitlik hesaplanmadı' ekini koyar."""
+    if overall.endswith(")"):
+        return f"{overall[:-1]}, {NOT_COMPUTED})"
+    return f"{overall} ({NOT_COMPUTED})"
 
 
 def combine_overall(base: str, stiffness: StiffnessResult | None) -> str:

@@ -13,7 +13,7 @@ from typing import Any
 import yaml
 
 from .fatigue_tables import SURFACE_NAMES, normalize_surface
-from .input_loader import InputError, parse_input
+from .input_loader import MASS_FIELDS, InputError, parse_input
 
 MAX_YAML_BYTES = 1024 * 1024
 KEY_LOCATIONS = ("gear", "coupling")
@@ -289,8 +289,15 @@ def _lines(text: str) -> list[str]:
     return [line.strip() for line in (text or "").splitlines() if line.strip()]
 
 
+def stiffness_pending(form: dict[str, Any]) -> bool:
+    """Rijitlik hesabı açık ama kütlelerden biri henüz girilmemiş."""
+    return bool(form["stiffness_on"]) and any(is_blank(form[f]) for f in MASS_FIELDS)
+
+
 def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
-    """Formu parse_input'a verilecek YAML sözlüğüne çevirir. Boş zorunlu alanda InputError verir."""
+    """Formu parse_input'a verilecek YAML sözlüğüne çevirir. Boş zorunlu alanda InputError verir.
+
+    Rijitlik kütleleri eksikse 'stiffness' bloğu yazılmaz (bkz. stiffness_pending)."""
     data: dict[str, Any] = {}
     for field, (path, label) in BASE_FIELDS.items():
         head, _, tail = path.partition(".")
@@ -338,7 +345,7 @@ def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
     if cad:
         data["cad"] = cad
 
-    if form["stiffness_on"]:
+    if form["stiffness_on"] and not stiffness_pending(form):
         block = {f: _required(form[f], label) for f, (label, _) in STIFFNESS_FIELDS.items()}
         if not is_blank(form["stiffness_density"]):
             block["density_kg_m3"] = _clean(form["stiffness_density"])

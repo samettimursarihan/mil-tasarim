@@ -439,7 +439,8 @@ Kapatmak için açılan komut penceresini kapatın.
   sayısı; altta Özet, Grafikler, Hesap adımları, Parça listesi ve Uyarılar sekmeleri.
   Girdi hatalıysa yalnızca Türkçe hata mesajı görünür, eski sonuçlar kaldırılır.
 - **Rijitlik:** Hesap, sol paneldeki "Rijitlik" sekmesinden açılır. Açıkken sonuçlarda da
-  "Rijitlik" sekmesi görünür.
+  "Rijitlik" sekmesi görünür. Kütleler girilmeden diğer sonuçlar gösterilir ve genel
+  sonuca "rijitlik hesaplanmadı" yazılır; bu durumda kaydedilen dosyada rijitlik ayarları olmaz.
 - **PDF ve STEP:** Düğmeyle üretilir, sonra indirilir. "PDF + STEP üret" önce
   STEP'i, sonra hacim ve kütleyi içeren PDF'i üretir. Girdi değişince eski dosyalar
   silinir. cadquery yoksa STEP düğmeleri pasiftir, PDF yine üretilebilir.

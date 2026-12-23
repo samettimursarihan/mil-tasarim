@@ -15,6 +15,7 @@ from shaft_sizing.stiffness import (
     analyze_stiffness,
     build_beam,
     combine_overall,
+    mark_not_computed,
     natural_frequencies,
     peaks,
     solve_deflection,
@@ -206,6 +207,7 @@ def test_missing_section_suffix_is_kept():
     a = analyze(data, power_kw=50)
     assert a.overall == "YETERSİZ (eksik kesit var)"
     assert combine_overall("UYGUN (eksik kesit var)", None) == "UYGUN (eksik kesit var)"
+    assert mark_not_computed("UYGUN (eksik kesit var)") == "UYGUN (eksik kesit var, rijitlik hesaplanmadı)"
 
 
 def test_stiffness_without_selection_changes_overall():

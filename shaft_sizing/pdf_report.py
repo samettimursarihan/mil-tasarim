@@ -47,7 +47,7 @@ from .models import ShaftInput, ShaftResult
 from .report import STAGE1_COLUMNS, fmt, print_report, stage1_row
 from .selection import SelectionResult
 from .selection_report import PART_COLUMNS, failure_reasons, fmt_int, part_rows, print_selection_report
-from .stiffness import StiffnessResult, tr_g
+from .stiffness import NOT_COMPUTED, StiffnessResult, tr_g
 from .stiffness_report import (
     CRITICAL_COLUMNS,
     NO_CHECK,
@@ -179,7 +179,7 @@ class _NumberedCanvas(Canvas):
 def _status_color(status: str):
     if status.startswith(STATUS_FAIL):
         return RED
-    return AMBER if "eksik" in status or status == "UYARI" else GREEN
+    return AMBER if "eksik" in status or NOT_COMPUTED in status or status == "UYARI" else GREEN
 
 
 def _status(status: str) -> str:

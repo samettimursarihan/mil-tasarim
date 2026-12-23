@@ -15,7 +15,7 @@ from .fatigue_plotting import plot_profile, plot_smith
 from .models import ShaftInput, ShaftResult
 from .plotting import plot_diagrams
 from .selection import SelectionResult, analyze_selection
-from .stiffness import StiffnessResult, analyze_stiffness, combine_overall
+from .stiffness import StiffnessResult, analyze_stiffness, combine_overall, mark_not_computed
 from .stiffness_plotting import plot_deflection
 
 # pyplot tek bir genel durum kullanır; arayüzde iki oturum aynı anda çizim yapmamalı.
@@ -25,8 +25,10 @@ _PLOT_LOCK = threading.Lock()
 class Analysis:
     """Bir girdinin sonuçları. Her aşama ilk istendiğinde hesaplanır ve saklanır."""
 
-    def __init__(self, inp: ShaftInput):
+    def __init__(self, inp: ShaftInput, stiffness_pending: bool = False):
+        """stiffness_pending: rijitlik istendi ama kütleler eksik; genel sonuca not düşülür."""
         self.inp = inp
+        self.stiffness_pending = stiffness_pending
 
     @cached_property
     def res(self) -> ShaftResult:
@@ -57,7 +59,8 @@ class Analysis:
         if self.fres is None:
             return None
         base = self.sres.overall_status if self.sres is not None else self.fres.overall_status
-        return combine_overall(base, self.stiff)
+        overall = combine_overall(base, self.stiff)
+        return mark_not_computed(overall) if self.stiffness_pending else overall
 
     def run(self) -> Analysis:
         """Tüm aşamaları hemen hesaplar; hatalar burada ortaya çıkar."""

@@ -382,11 +382,42 @@ def test_stiffness_failure_reaches_overall_and_reasons(at):
     assert any("A yatağında eğim 2,879·10⁻⁴ rad, sınır 0,0001 rad" in m.value for m in at.markdown)
 
 
-def test_switching_stiffness_on_asks_for_masses(at):
+MASSES_NEEDED = "Rijitlik hesabı için dişli ve kaplin kütlesini girin (yoksa 0 yazın)."
+
+
+def test_switching_stiffness_on_asks_for_masses(at, downloads):
+    pymupdf = pytest.importorskip("pymupdf")
+    before = snapshot(at)
     widget(at.toggle, "stiffness_on").set_value(True)
     at.run()
-    assert_only_error(at, "Dişli kütlesi boş")
-    widget(at.number_input, "gear_mass_kg").set_value(2.0)
+    pending = "### GENEL SONUÇ: UYGUN (rijitlik hesaplanmadı)"
+
+    def assert_pending():
+        assert not at.error and MASSES_NEEDED in [i.value for i in at.info]
+        assert verdict(at) == [pending] and analysis(at).stiff is None
+        assert snapshot(at)[:3] == before[:3] and len(at.image) == 3      # diğer sonuçlar duruyor
+        assert tab_labels(at).count("Rijitlik") == 1
+    assert_pending()
+    at.button(key="make_pdf").click().run()
+    with pymupdf.open(stream=downloads["tasarim_cad_rapor.pdf"], filetype="pdf") as doc:
+        assert "UYGUN (rijitlik hesaplanmadı)" in " ".join(doc[0].get_text().split())
+    widget(at.number_input, "gear_mass_kg").set_value(2.0)      # biri eksikken de sürer
+    at.run()
+    assert_pending()
     widget(at.number_input, "coupling_mass_kg").set_value(1.5)
     at.run()
-    assert not at.error and analysis(at).stiff.critical[0].speed == pytest.approx(29729, rel=REL)
+    assert not at.error and MASSES_NEEDED not in [i.value for i in at.info]
+    assert verdict(at) == ["### GENEL SONUÇ: UYGUN"]
+    assert analysis(at).stiff.critical[0].speed == pytest.approx(29729, rel=REL)
+    widget(at.toggle, "stiffness_on").set_value(False)
+    at.run()
+    assert snapshot(at) == before and MASSES_NEEDED not in [i.value for i in at.info]
+
+
+def test_zero_masses_are_accepted(at):
+    widget(at.toggle, "stiffness_on").set_value(True)
+    at.run()
+    for field in ("gear_mass_kg", "coupling_mass_kg"):
+        widget(at.number_input, field).set_value(0.0)
+    at.run()
+    assert not at.error and analysis(at).stiff is not None and verdict(at) == ["### GENEL SONUÇ: UYGUN"]
