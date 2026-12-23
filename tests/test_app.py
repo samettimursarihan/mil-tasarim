@@ -1,0 +1,352 @@
+"""Arayüz testleri (streamlit AppTest)."""
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+import yaml
+
+pytest.importorskip("streamlit")
+
+from streamlit.runtime.memory_media_file_storage import MemoryMediaFileStorage  # noqa: E402
+from streamlit.testing.v1 import AppTest  # noqa: E402
+
+from shaft_sizing import step_worker  # noqa: E402
+from shaft_sizing.cad_model import CadError, ModelResult  # noqa: E402
+from tests.test_selection import EXAMPLES  # noqa: E402
+
+APP = EXAMPLES.parent / "app.py"
+AUTHOR = "Samet Timur Sarıhan"
+REL = 1e-3
+
+
+@pytest.fixture
+def downloads(monkeypatch):
+    """İndirme düğmelerine verilen baytlar: dosya adı → içerik."""
+    files = {}
+    original = MemoryMediaFileStorage.load_and_get_id
+
+    def record(self, data, mimetype, kind, filename=None, *args, **kwargs):
+        if filename:
+            files[filename] = data
+        return original(self, data, mimetype, kind, filename, *args, **kwargs)
+
+    monkeypatch.setattr(MemoryMediaFileStorage, "load_and_get_id", record)
+    return files
+
+
+@pytest.fixture
+def at(downloads):
+    app = AppTest.from_file(str(APP), default_timeout=90).run()
+    assert not app.exception
+    return app
+
+
+@pytest.fixture
+def fake_step(monkeypatch):
+    """cadquery gerektirmeyen STEP üretimi."""
+    def generate(data, path, timeout=None):
+        path = Path(path)
+        path.write_bytes(b"ISO-10303-21;\n")
+        return ModelResult(path, 191154e-9, 1.5006, 7850.0, ())
+    monkeypatch.setattr(step_worker, "cadquery_available", lambda: True)
+    monkeypatch.setattr(step_worker, "generate_step", generate)
+
+
+def example(name="tasarim_cad"):
+    return yaml.safe_load((EXAMPLES / f"{name}.yaml").read_text(encoding="utf-8"))
+
+
+def widget(items, field):
+    return next(w for w in items if w.key.rsplit("_", 1)[0] == field)
+
+
+def edit_table(at, field, edited=None, added=()):
+    key = widget(at.data_editor, field).key
+    at.session_state[key] = {"edited_rows": edited or {}, "added_rows": list(added), "deleted_rows": []}
+    return at.run()
+
+
+def upload(at, raw, name="girdi.yaml"):
+    if isinstance(raw, dict):
+        raw = yaml.safe_dump(raw, allow_unicode=True).encode("utf-8")
+    at.file_uploader[0].set_value((name, raw, "application/yaml"))
+    return at.run()
+
+
+def analysis(at):
+    return at.session_state["result"]["analysis"]
+
+
+def verdict(at):
+    return [m.value for m in (*at.success, *at.error, *at.warning) if "GENEL SONUÇ" in m.value]
+
+
+def keys(items):
+    return {i.key for i in items}
+
+
+def snapshot(at):
+    """Ekrandaki sonuçların tamamı."""
+    return ([(m.label, m.value) for m in at.metric], [c.value for c in at.code],
+            [d.value.to_csv() for d in at.dataframe if d.editing_mode == "read_only"], verdict(at))
+
+
+def assert_only_error(at, *fragments):
+    """Hata varken eski sonuç, grafik ya da indirme düğmesi kalmamalı."""
+    assert not at.exception
+    assert len(at.error) == 1
+    for f in fragments:
+        assert f in at.error[0].value, at.error[0].value
+    assert "Traceback" not in at.error[0].value
+    assert not verdict(at) and not at.metric and not at.download_button and not at.code and not at.button
+    assert not at.get("imgs") and not at.image
+
+
+# ------------------------------------------------------------------ istenen senaryolar
+
+def test_opening(at):
+    a = analysis(at)
+    assert verdict(at) == ["### GENEL SONUÇ: UYGUN"]
+    assert a.res.min_diameter * 1e3 == pytest.approx(16.54, rel=REL)
+    assert [b.selected.name for b in a.sres.bearings] == ["6005", "6005"]
+    metrics = {m.label: m.value for m in at.metric}
+    assert metrics["d_min (1. aşama)"] == "16,54 mm"
+    assert metrics["Rulmanlar (A / B)"] == "6005 / 6005"
+    assert metrics["Uyarı sayısı"] == "1"
+    lowest = min(s.governing.stress.safety_fatigue for s in a.fres.sections if s.governing.moment)
+    assert float(metrics["En düşük S_yorulma"].replace(",", ".")) == pytest.approx(lowest, rel=REL)
+    assert len(at.image) == 3
+    assert widget(at.text_input, "author").value == AUTHOR
+
+
+def test_power_10_kw(at):
+    widget(at.number_input, "power_kw").set_value(10.0)
+    at.run()
+    a = analysis(at)
+    assert verdict(at) == ["### GENEL SONUÇ: UYGUN"]
+    assert a.res.min_diameter * 1e3 == pytest.approx(20.84, rel=REL)
+    at_100 = next(s for s in a.fres.sections if s.section.x == pytest.approx(0.1))
+    assert at_100.governing.stress.safety_fatigue == pytest.approx(3.091, rel=REL)
+    for b in a.sres.bearings:
+        assert b.selected.name == "6005" and b.life_hours == pytest.approx(26763, rel=REL)
+    assert [k.length * 1e3 for k in a.sres.keys] == pytest.approx([36, 45], rel=REL)
+
+
+def test_last_step_30_mm_cannot_be_mounted(at):
+    edit_table(at, "steps", {4: {"diameter_mm": 30.0}})
+    assert verdict(at) == ["### GENEL SONUÇ: YETERSİZ"]
+    parts = next(d.value for d in at.dataframe if "Parça" in d.value.columns)
+    row = parts[parts["Konum"] == "Yatak B"].iloc[0]
+    assert row["Montaj"] == "monte edilemez" and row["Durum"] == "YETERSİZ"
+    assert set(parts[parts["Konum"] != "Yatak B"]["Durum"]) == {"UYGUN"}
+    assert any("Yatak B: monte edilemez" in m.value for m in at.markdown)
+    lines = [ln.strip() for c in at.code for ln in c.value.splitlines()]
+    assert lines.count("Seçim sonucu: UYGUN; montaj: YETERSİZ") == 1
+
+
+def test_design_file_labels(at):
+    assert at.file_uploader[0].label == "Kayıtlı tasarımı aç (.yaml)"
+    assert at.download_button(key="get_yaml").label == "Tasarımı kaydet"
+    upload(at, b"power_kw: [5")
+    assert_only_error(at, "Tasarım dosyası okunamadı, biçim hatası var")
+    shown = [e.value for group in (at.error, at.caption, at.info, at.warning, at.markdown) for e in group]
+    shown += [w.label for group in (at.file_uploader, at.selectbox, at.toggle) for w in group]
+    assert not any("YAML" in s for s in shown)
+
+
+def test_zero_power_shows_turkish_error_and_recovers(at):
+    widget(at.number_input, "power_kw").set_value(0.0)
+    at.run()
+    assert_only_error(at, "Güç", "sıfırdan büyük olmalı")
+    widget(at.number_input, "power_kw").set_value(5.0)
+    at.run()
+    assert verdict(at) == ["### GENEL SONUÇ: UYGUN"]
+
+
+def test_yaml_download_and_upload_round_trip(at, downloads):
+    widget(at.number_input, "power_kw").set_value(7.5)
+    widget(at.text_input, "author").set_value("Şükrü Çağdaş İğneoğlu ıIğĞ")
+    at.run()
+    before, raw = snapshot(at), downloads["tasarim_cad.yaml"]
+    assert "Şükrü Çağdaş İğneoğlu ıIğĞ" in raw.decode("utf-8")
+    at.selectbox(key="example").set_value("ornek").run()
+    assert snapshot(at) != before
+    upload(at, raw, "tasarim_cad.yaml")
+    assert snapshot(at) == before
+    assert widget(at.text_input, "author").value == "Şükrü Çağdaş İğneoğlu ıIğĞ"
+    # Örneğin kendisi de formdan geçince değişmez
+    at.selectbox(key="example").set_value("tasarim_cad").run()
+    assert yaml.safe_load(downloads["tasarim_cad.yaml"]) == example()
+
+
+def test_changed_input_invalidates_files(at, fake_step):
+    pytest.importorskip("reportlab")
+    at.run()
+    at.button(key="make_both").click().run()
+    assert {"get_pdf", "get_step"} <= keys(at.download_button)
+    old = [Path(f["path"]) for f in at.session_state["files"].values()]
+    assert all(p.is_file() for p in old)
+
+    widget(at.text_input, "author").set_value("Başka Biri")
+    at.run()
+    assert keys(at.download_button) == {"get_yaml"}
+    assert any("geçersiz" in i.value for i in at.info)
+    assert not any(p.exists() for p in old)
+
+
+# ------------------------------------------------------------------ dosya üretimi
+
+def test_both_button_writes_volume_and_mass(at, fake_step, downloads):
+    pymupdf = pytest.importorskip("pymupdf")
+    at.run()
+    at.button(key="make_pdf").click().run()
+    assert any("hacim ve kütle yok" in c.value for c in at.caption)
+    at.button(key="make_both").click().run()
+    with pymupdf.open(stream=downloads["tasarim_cad_rapor.pdf"], filetype="pdf") as doc:
+        text = " ".join(" ".join(p.get_text() for p in doc).split())
+    assert "191154,0" in text and "1,5006" in text and AUTHOR in text
+
+
+def test_real_step_does_not_load_cadquery_here(at, downloads):
+    if not step_worker.cadquery_available():
+        pytest.skip("cadquery kurulu değil")
+    loaded = "cadquery" in sys.modules      # başka testler bu süreçte yüklemiş olabilir
+    at.button(key="make_step").click().run()
+    assert not at.error and downloads["tasarim_cad_mil.step"].startswith(b"ISO-10303-21")
+    assert at.session_state["files"]["step"]["model"].volume * 1e9 == pytest.approx(191154, rel=REL)
+    assert ("cadquery" in sys.modules) == loaded
+
+
+def test_step_failure_stops_pdf(at, fake_step, monkeypatch):
+    def fail(*args, **kwargs):
+        raise CadError("STEP modeli 120 saniye içinde tamamlanamadı ve işlem durduruldu.")
+    monkeypatch.setattr(step_worker, "generate_step", fail)
+    at.run()
+    at.button(key="make_both").click().run()
+    assert not at.exception and "120 saniye" in at.error[0].value
+    assert keys(at.download_button) == {"get_yaml"}
+    assert verdict(at) == ["### GENEL SONUÇ: UYGUN"]
+
+
+def test_without_cadquery_only_pdf(at, monkeypatch):
+    pytest.importorskip("reportlab")
+    monkeypatch.setattr(step_worker, "cadquery_available", lambda: False)
+    at.run()
+    assert at.button(key="make_step").disabled and at.button(key="make_both").disabled
+    assert not at.button(key="make_pdf").disabled
+    assert any("cadquery kurulu değil" in c.value for c in at.caption)
+    at.button(key="make_pdf").click().run()
+    assert "get_pdf" in keys(at.download_button)
+
+
+# ------------------------------------------------------------------ girdi ve yükleme
+
+@pytest.mark.parametrize("absolute", [False, True])
+def test_catalog_path_is_never_opened(at, tmp_path, monkeypatch, absolute):
+    """Katalog gerçekten var olsa ve farklı sonuç verse bile kullanılmaz."""
+    (tmp_path / "katalog.yaml").write_text(
+        "bearings:\n  - {name: SAHTE, d_mm: 25, D_mm: 40, B_mm: 8, C_kn: 99, C0_kn: 99}\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    data = example()
+    data["bearings_design"]["catalog"] = str(tmp_path / "katalog.yaml") if absolute else "katalog.yaml"
+    upload(at, data)
+    assert not at.error and any("kataloğu yolu" in w.value for w in at.warning)
+    assert [b.selected.name for b in analysis(at).sres.bearings] == ["6005", "6005"]
+    at.selectbox(key="example").set_value("tasarim").run()
+    assert not any("kataloğu yolu" in w.value for w in at.warning)
+
+
+def test_half_filled_and_empty_rows(at):
+    edit_table(at, "steps", added=[{"start_mm": 290.0, "end_mm": 300.0}])
+    assert_only_error(at, "Kademeler, 6. satır: çap boş")
+    edit_table(at, "steps", added=[{}])
+    assert not at.error and verdict(at) == ["### GENEL SONUÇ: UYGUN"]
+    edit_table(at, "sections", added=[{"name": "Yeni", "x_mm": 50.0, "notch": "kademe"}])
+    assert_only_error(at, "Kritik kesitler, 7. satır: βk (ya da αk ile ηk) boş")
+    edit_table(at, "sections")
+    edit_table(at, "fillets", added=[{"r_mm": 1.0}])
+    assert_only_error(at, "Yuvarlatmalar, 5. satır: x boş")
+
+
+def test_empty_number_field(at):
+    data = example()
+    del data["speed_rpm"]       # dosyada olmayan alan formda boş görünür
+    upload(at, data)
+    assert widget(at.number_input, "speed_rpm").value is None
+    assert_only_error(at, "Devir boş")
+
+
+@pytest.mark.parametrize("raw, message", [
+    (b"power_kw: [5\nspeed_rpm: 3", "biçim hatası"),
+    ("power_kw: 5 # güç".encode("cp1254"), "UTF-8 olarak okunamadı"),
+    (b"#" * (1024 * 1024 + 1), "1 MB'tan büyük"),
+    (b"", "boş"),
+    (b"- 1\n- 2\n", "anahtar-değer"),
+    (b"power_kw: be\n", "Zorunlu alan eksik"),
+], ids=["bozuk", "cp1254", "büyük", "boş", "liste", "eksik"])
+def test_bad_files(at, raw, message):
+    upload(at, raw)
+    assert_only_error(at, "Tasarım dosyası açılamadı", message)
+    at.file_uploader[0].clear()
+    at.run()
+    assert verdict(at) == ["### GENEL SONUÇ: UYGUN"]
+
+
+def test_unknown_field_is_reported(at):
+    data = example()
+    data["gear"]["helix_deg"] = 10
+    upload(at, data)
+    assert_only_error(at, "Bilinmeyen alan(lar): 'gear.helix_deg'")
+
+
+def test_upload_with_invalid_value_fills_form(at):
+    data = example()
+    data["power_kw"] = 0
+    upload(at, data)
+    assert_only_error(at, "Güç")
+    widget(at.number_input, "power_kw").set_value(5.0)
+    at.run()
+    assert verdict(at) == ["### GENEL SONUÇ: UYGUN"]
+
+
+def test_switching_examples_leaves_nothing_behind(at):
+    first = snapshot(at)
+    widget(at.number_input, "power_kw").set_value(12.0)
+    widget(at.text_input, "author").set_value("Eski Ad")
+    edit_table(at, "steps", {4: {"diameter_mm": 30.0}})
+    at.selectbox(key="example").set_value("ornek").run()
+    assert not at.error and widget(at.text_input, "author").value == ""
+    assert widget(at.data_editor, "steps").value.empty and widget(at.number_input, "life_hours").value is None
+    assert analysis(at).fres is None and analysis(at).inp.power == pytest.approx(5000)
+    assert at.button(key="make_step").disabled
+    at.selectbox(key="example").set_value("tasarim_cad").run()
+    assert snapshot(at) == first and widget(at.text_input, "author").value == AUTHOR
+
+
+@pytest.mark.parametrize("name", ["ornek", "kademeli", "tasarim"])
+def test_other_examples_open(at, name, downloads):
+    at.selectbox(key="example").set_value(name).run()
+    assert not at.exception and not at.error
+    assert yaml.safe_load(downloads[f"{name}.yaml"]) == example(name)
+
+
+def test_sessions_use_separate_folders_and_close_figures(at):
+    import matplotlib.pyplot as plt
+    other = AppTest.from_file(str(APP), default_timeout=90).run()
+    a, b = (Path(x.session_state["tmp"].name) for x in (at, other))
+    assert a != b and a.is_dir() and b.is_dir()
+    assert os.path.samefile(a.parent, tempfile.gettempdir())
+    assert plt.get_fignums() == []
+
+
+def test_only_old_leftover_folders_are_removed(monkeypatch, tmp_path):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    old, new, other = (tmp_path / n for n in ("mil_arayuz_eski", "mil_arayuz_yeni", "baska"))
+    for folder in (old, new, other):
+        folder.mkdir()
+    for folder in (old, other):
+        os.utime(folder, (0, 0))
+    AppTest.from_file(str(APP), default_timeout=90).run()
+    assert not old.exists() and new.is_dir() and other.is_dir()

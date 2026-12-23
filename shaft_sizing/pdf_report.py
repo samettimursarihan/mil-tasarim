@@ -1,0 +1,420 @@
+"""PDF hesap raporu (reportlab, A4).
+
+Hesap yapmaz: adımlar terminal raporu fonksiyonlarının çıktısından, tablolar sonuç
+nesnelerinden alınır.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import math
+import textwrap
+from dataclasses import dataclass
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+import matplotlib
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen.canvas import Canvas
+from reportlab.platypus import (
+    CondPageBreak,
+    Image,
+    KeepTogether,
+    PageBreak,
+    Paragraph,
+    Preformatted,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
+
+from .cad_checks import CadCheckResult, Notice, num_mm
+from .cad_model import ModelResult
+from .cad_report import print_cad_report
+from .fatigue import STATUS_FAIL, FatigueResult
+from .fatigue_report import SECTION_COLUMNS, print_fatigue_report, section_rows
+from .fatigue_tables import SURFACE_NAMES
+from .keys import LOCATION_NAMES
+from .models import ShaftInput, ShaftResult
+from .report import STAGE1_COLUMNS, fmt, print_report, stage1_row
+from .selection import SelectionResult
+from .selection_report import PART_COLUMNS, failure_reasons, fmt_int, part_rows, print_selection_report
+
+MM, MPA = 1e3, 1e-6
+FONT, BOLD, MONO = "DejaVuSans", "DejaVuSans-Bold", "DejaVuSansMono"
+MARGIN = 20 * mm
+WIDTH = A4[0] - 2 * MARGIN
+CALC_SIZE = 7.8
+CALC_COLUMNS = int(WIDTH / (0.6021 * CALC_SIZE))   # eş aralıklı satıra sığan karakter
+
+INK, MUTED, RULE = colors.HexColor("#191919"), colors.HexColor("#666666"), colors.HexColor("#cfcfcf")
+HEAD_BG = colors.HexColor("#e8f1fc")
+GREEN, RED, AMBER = colors.HexColor("#006c10"), colors.HexColor("#b3261e"), colors.HexColor("#9a5b00")
+
+DEFAULT_SOURCES = (
+    "b0, b1, βk, feder ve rulman tabloları kullanıcı tarafından sağlandı.",
+    "İlgili standartlar: ISO 281 (dinamik yük sayısı ve ömür), ISO 76 (statik yük sayısı), "
+    "DIN 6885 (paralel kamalar). Bu rapor standartlara uygunluk belgesi değildir.",
+)
+STAGE1_ASSUMPTIONS = (
+    "Dış yükler zamanla değişmez; dönen milde eğilme gerilmesi tam değişken olur.",
+    "Yataklar basit mesnettir ve moment taşımaz.",
+    "Mil, dişli ve kaplin ağırlıkları ihmal edilir. Kaplin yalnızca tork iletir.",
+    "Ft yatay, Fr düşey düzlemde etkiyen tekil kuvvetlerdir. Eksenel yük yoktur.",
+    "Tork dişli ile kaplin arasında sabittir; kayıplar ihmal edilir.",
+    "1. aşamanın d_min değeri sabit çaplı, dolu ve çentiksiz mil içindir.",
+    "Enine kesme kuvvetinin kayma gerilmesi ihmal edilir.",
+)
+STAGE2_ASSUMPTIONS = (
+    "Eğilme gerilmesi tam değişken, burulma gerilmesi sabittir.",
+    "Smith diyagramının üst sınırı tan36° eğimli doğrudur ve σ_eAk'de kesilir.",
+    "βk yalnızca eğilme genliğine uygulanır; akma kontrolüne girmez.",
+    "Kademe geçişinde küçük çap kullanılır. Yuvarlatma yarıçapı βk'yi otomatik değiştirmez.",
+    "b0 ve b1 tablolarında doğrusal interpolasyon yapılır; aralık dışında uç değer kullanılır.",
+)
+STAGE3_ASSUMPTIONS = (
+    "Rulmanlar yalnızca radyal yük taşır; ömür L10'dur, düzeltme katsayısı kullanılmaz.",
+    "Rulmanların eksenel tespiti kontrol edilmez.",
+    "Rulman ve göbekler elemanın konumuna ortalanır.",
+    "Feder tam torku iletir; yük yan yüzeylere düzgün yayılır.",
+    "Montaj kontrolü yalnızca kademe çaplarına bakar; geçme toleransları incelenmez.",
+)
+STAGE4_ASSUMPTIONS = (
+    "STEP modeli yalnızca mili içerir; toleranslar ve yüzey işaretleri modelde yoktur.",
+    "Yuvarlatma uyarısı, yuvarlatma bölgesiyle (omuzdan küçük çap tarafına r kadar) kesişen rulman ve "
+    "göbekler için verilir. Omuza tam değmeyen elemanda da r'den büyük pah istenir; bu güvenli taraftadır.",
+)
+
+
+@dataclass(frozen=True)
+class ReportData:
+    inp: ShaftInput
+    res: ShaftResult
+    fres: FatigueResult | None = None
+    sres: SelectionResult | None = None
+    cad: CadCheckResult | None = None
+    model: ModelResult | None = None
+    notices: tuple[Notice, ...] = ()
+    images: tuple[tuple[str, Path], ...] = ()   # (başlık, dosya)
+
+    @property
+    def overall(self) -> str | None:
+        if self.sres is not None:
+            return self.sres.overall_status
+        return self.fres.overall_status if self.fres is not None else None
+
+
+def _register_fonts() -> None:
+    folder = Path(matplotlib.get_data_path()) / "fonts" / "ttf"
+    for name in (FONT, BOLD, MONO):
+        if name not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont(name, str(folder / f"{name}.ttf")))
+    pdfmetrics.registerFontFamily(FONT, normal=FONT, bold=BOLD, italic=FONT, boldItalic=BOLD)
+
+
+def _style(name: str, size: float, font: str = FONT, **kw) -> ParagraphStyle:
+    kw.setdefault("leading", size * 1.4)
+    kw.setdefault("textColor", INK)
+    kw.setdefault("bulletFontName", FONT)
+    return ParagraphStyle(name, fontName=font, fontSize=size, **kw)
+
+
+BODY = _style("body", 9, spaceAfter=3)
+SMALL = _style("small", 8, textColor=MUTED)
+BULLET = _style("bullet", 9, leftIndent=12, bulletIndent=2, spaceAfter=3)
+H1 = _style("h1", 15, BOLD, spaceAfter=8, keepWithNext=1)
+H2 = _style("h2", 11.5, BOLD, spaceBefore=10, spaceAfter=5, keepWithNext=1)
+H3 = _style("h3", 9.5, BOLD, spaceBefore=7, spaceAfter=3, keepWithNext=1)
+CELL = _style("cell", 7.5, leading=9.5)
+CELL_HEAD = _style("cellhead", 7.5, BOLD, leading=9.5)
+CALC = _style("calc", CALC_SIZE, MONO, leading=10.6)
+CAPTION = _style("caption", 8.5, alignment=TA_CENTER, textColor=MUTED, spaceBefore=3, spaceAfter=10)
+
+
+class _NumberedCanvas(Canvas):
+    """Toplam sayfa sayısını bilen alt bilgi için sayfaları sonda yazar."""
+
+    def __init__(self, *args, **kwargs):
+        kwargs["initialFontName"] = FONT
+        super().__init__(*args, **kwargs)
+        self._pages: list[dict] = []
+
+    def showPage(self):
+        self._pages.append(dict(self.__dict__))
+        self._startPage()
+
+    def save(self):
+        for page in self._pages:
+            self.__dict__.update(page)
+            self.setFont(FONT, 8)
+            self.setFillColor(MUTED)
+            self.drawString(MARGIN, 11 * mm, "Mil hesap raporu")
+            self.drawRightString(A4[0] - MARGIN, 11 * mm, f"Sayfa {self._pageNumber} / {len(self._pages)}")
+            super().showPage()
+        super().save()
+
+
+def _status_color(status: str):
+    if status.startswith(STATUS_FAIL):
+        return RED
+    return AMBER if "eksik" in status else GREEN
+
+
+def _status(status: str) -> str:
+    return f'<font color="#{_status_color(status).hexval()[2:]}"><b>{escape(status)}</b></font>'
+
+
+def _table(header: list[str], rows: list[list[str]], widths: list[float], markup: tuple[int, ...] = ()) -> Table:
+    """Genişlikler oran olarak verilir. markup: hazır biçimli metin içeren sütunlar."""
+    total = sum(widths)
+    data = [[Paragraph(escape(h), CELL_HEAD) for h in header]]
+    for row in rows:
+        data.append([Paragraph(c if i in markup else escape(c), CELL) for i, c in enumerate(row)])
+    table = Table(data, colWidths=[WIDTH * w / total for w in widths], repeatRows=1, hAlign="LEFT")
+    table.setStyle(TableStyle([
+        ("FONTNAME", (0, 0), (-1, -1), FONT),
+        ("BACKGROUND", (0, 0), (-1, 0), HEAD_BG),
+        ("LINEBELOW", (0, 0), (-1, -1), 0.4, RULE),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+        ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
+    ]))
+    return table
+
+
+def _bullets(items) -> list:
+    return [Paragraph(escape(t), BULLET, bulletText="•") for t in items]
+
+
+def _cover(d: ReportData) -> list:
+    cad = d.inp.cad
+    title = _style("title", 24, BOLD, alignment=TA_CENTER, leading=32)
+    center = _style("center", 11, alignment=TA_CENTER, spaceAfter=5)
+    flow: list = [Spacer(1, 45 * mm), Paragraph("Mil Hesap Raporu", title), Spacer(1, 8 * mm)]
+    if cad is not None and cad.project:
+        flow.append(Paragraph(f"<b>{escape(cad.project)}</b>", _style("project", 14, alignment=TA_CENTER, leading=20)))
+        flow.append(Spacer(1, 4 * mm))
+    if cad is not None and cad.author:
+        flow.append(Paragraph(f"Hazırlayan: {escape(cad.author)}", center))
+    flow.append(Paragraph(f"Tarih: {dt.date.today():%d.%m.%Y}", center))
+    flow.append(Spacer(1, 18 * mm))
+
+    if d.overall is None:
+        text, color = "Uygunluk kontrolü yapılmadı (yalnızca 1. aşama)", MUTED
+    else:
+        text, color = d.overall, _status_color(d.overall)
+    box = Table([[Paragraph("GENEL SONUÇ", _style("boxlabel", 10, alignment=TA_CENTER, textColor=colors.white))],
+                 [Paragraph(escape(text), _style("box", 18, BOLD, alignment=TA_CENTER, leading=24,
+                                                 textColor=colors.white))]], colWidths=[125 * mm])
+    box.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, -1), FONT), ("BACKGROUND", (0, 0), (-1, -1), color),
+                             ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
+    flow += [box, Spacer(1, 6 * mm)]
+    warnings = sum(n.kind == "UYARI" for n in d.notices)
+    notes = len(d.notices) - warnings
+    flow.append(Paragraph(f"Uyarı sayısı: <b>{len(d.notices)}</b> ({warnings} uyarı, {notes} not)", center))
+    flow.append(Paragraph(f"1. aşama (sabit çaplı mil): d_min = {fmt(d.res.min_diameter * MM)} mm", center))
+    flow.append(PageBreak())
+    return flow
+
+
+def _inputs(d: ReportData) -> list:
+    inp = d.inp
+    rows = [
+        ["Güç P", f"{fmt(inp.power / 1e3, 3)} kW"],
+        ["Devir n", f"{fmt(inp.omega * 60 / (2 * math.pi), 1)} d/dk"],
+        ["Yatak konumları", f"A: x = {num_mm(inp.bearing_a_x)} mm, B: x = {num_mm(inp.bearing_b_x)} mm"],
+        ["Dişli", f"x = {num_mm(inp.gear.x)} mm, d = {num_mm(inp.gear.pitch_diameter)} mm, "
+                  f"α = {fmt(math.degrees(inp.gear.pressure_angle), 1)}°"],
+        ["Kaplin", f"x = {num_mm(inp.coupling.x)} mm"],
+        ["Akma dayanımı Re", f"{fmt(inp.yield_strength * MPA, 1)} MPa"],
+        ["Emniyet katsayısı S", fmt(inp.safety_factor)],
+    ]
+    fat = inp.fatigue
+    if fat is not None:
+        m = fat.material
+        rows += [["σ_eD / σ_eAk", f"{fmt(m.fatigue_strength * MPA, 1)} / {fmt(m.bending_yield * MPA, 1)} MPa"],
+                 ["Rm / τ_em", f"{fmt(m.tensile_strength * MPA, 1)} / {fmt(m.shear_allowable * MPA, 1)} MPa"],
+                 ["Yüzey kalitesi", SURFACE_NAMES[fat.surface]]]
+    if inp.bearing_design is not None:
+        rows.append(["Hedef rulman ömrü Lh", f"{fmt_int(inp.bearing_design.life_hours)} saat"])
+    if inp.cad is not None:
+        rows += [["Uç pahı", f"{num_mm(inp.cad.chamfer)} mm × 45°" if inp.cad.chamfer else "yok"],
+                 ["Yoğunluk ρ", f"{fmt(inp.cad.density, 0)} kg/m³"]]
+    flow: list = [Paragraph("A. Girdiler", H1), _table(["Büyüklük", "Değer"], rows, [1, 2])]
+    if fat is not None:
+        flow += [Paragraph("Kademeler", H2), _table(
+            ["Başlangıç [mm]", "Bitiş [mm]", "Çap [mm]"],
+            [[num_mm(s.start), num_mm(s.end), num_mm(s.diameter)] for s in fat.steps], [1, 1, 1])]
+        flow += [Paragraph("Kritik kesitler", H2), _table(
+            ["Kesit", "x [mm]", "Çentik", "βk", "αk", "ηk"],
+            [[s.name, num_mm(s.x), s.notch, fmt(s.beta_k),
+              "–" if s.alpha_k is None else fmt(s.alpha_k), "–" if s.eta_k is None else fmt(s.eta_k)]
+             for s in fat.sections], [3, 1, 3, 1, 1, 1])]
+    if inp.keys:
+        flow += [Paragraph("Federler", H2), _table(
+            ["Feder", "Yer", "Göbek [mm]", "Form", "p_mil [MPa]", "p_göbek [MPa]", "τ [MPa]"],
+            [[k.name, LOCATION_NAMES[k.location], num_mm(k.hub_width), k.form, fmt(k.p_shaft_allow * MPA, 0),
+              fmt(k.p_hub_allow * MPA, 0), fmt(k.tau_allow * MPA, 0)] for k in inp.keys],
+            [3, 1.5, 1.5, 1, 1.7, 1.9, 1.3])]
+    if inp.cad is not None and inp.cad.fillets:
+        flow += [Paragraph("Yuvarlatmalar", H2), _table(
+            ["x [mm]", "r [mm]"], [[num_mm(f.x), num_mm(f.radius)] for f in inp.cad.fillets], [1, 1])]
+    return flow + [PageBreak()]
+
+
+def _wrap(line: str) -> list[str]:
+    if len(line) <= CALC_COLUMNS:
+        return [line]
+    indent = " " * (len(line) - len(line.lstrip()) + 4)
+    return textwrap.wrap(line, CALC_COLUMNS, subsequent_indent=indent, drop_whitespace=True,
+                         break_on_hyphens=False)
+
+
+def _calc_flow(lines: list[str]) -> list:
+    """Terminal raporu satırlarını başlık ve eş aralıklı bloklara dönüştürür."""
+    flow: list = []
+    headings: list = []      # içeriğiyle aynı sayfada kalması gereken başlıklar
+    block: list[str] = []
+
+    def flush() -> None:
+        while block and not block[-1].strip():
+            block.pop()
+        if block:
+            wrapped = [w for ln in block for w in _wrap(ln)]
+            flow.append(CondPageBreak(len(headings) * 28 + min(len(wrapped), 14) * CALC.leading))
+            flow.extend(headings)
+            flow.append(Preformatted("\n".join(wrapped), CALC))
+            headings.clear()
+        block.clear()
+
+    for i, line in enumerate(lines):
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if line and set(line) <= {"="} or line and set(line) == {"-"}:
+            continue
+        if nxt and set(nxt) == {"="} and i > 0 and set(lines[i - 1]) == {"="}:
+            flush()
+            headings.append(Paragraph(escape(line), H2))
+        elif nxt and set(nxt) == {"-"}:
+            flush()
+            headings.append(Paragraph(escape(line), H3))
+        elif line.startswith("■"):
+            flush()
+            headings.append(Paragraph(escape(line.lstrip("■ ")), H3))
+        elif line.strip() or block:
+            block.append(line)
+    flush()
+    return flow + headings
+
+
+def _calculations(d: ReportData) -> list:
+    flow: list = [Paragraph("B. Hesaplar", H1)]
+    stages = [lambda out: print_report(d.inp, d.res, out)]
+    if d.fres is not None:
+        stages.append(lambda out: print_fatigue_report(d.inp, d.fres, out, details_only=True))
+    if d.sres is not None:
+        stages.append(lambda out: print_selection_report(d.inp, d.sres, out, details_only=True))
+    if d.model is not None or (d.cad is not None and d.cad.fillets):
+        stages.append(lambda out: print_cad_report(d.cad, d.model, out, details_only=True))
+    for stage in stages:
+        lines: list[str] = []
+        stage(lines.append)
+        flow += _calc_flow(lines)
+    return flow + [PageBreak()]
+
+
+def _summary(d: ReportData) -> list:
+    flow: list = [Paragraph("C. Özet", H1)]
+    if d.overall is None:
+        flow.append(Paragraph("Uygunluk kontrolü yapılmadı (yalnızca 1. aşama).", BODY))
+    else:
+        flow.append(Paragraph(f"Genel sonuç: {_status(d.overall)}", _style("overall", 12, spaceAfter=6)))
+    reasons = failure_reasons(d.fres, d.sres)
+    if reasons:
+        flow += [Paragraph("YETERSİZ gerekçeleri", H2), *_bullets(reasons)]
+    flow.append(Paragraph(f"Uyarılar ve notlar ({len(d.notices)})", H2))
+    if d.notices:
+        flow += [Paragraph(f"<b>{n.kind}:</b> {escape(n.text)}", BULLET, bulletText="•") for n in d.notices]
+    else:
+        flow.append(Paragraph("Uyarı yok.", BODY))
+
+    flow += [Paragraph("1. aşama", H2), _table(list(STAGE1_COLUMNS), [stage1_row(d.res)], [1] * 8)]
+
+    if d.fres is not None:
+        rows = [r[:-1] + [_status(r[-1])] for r in section_rows(d.fres)]
+        flow += [Paragraph("Kritik kesitler (gerilmeler MPa, çaplar mm)", H2), _table(
+            list(SECTION_COLUMNS),
+            rows, [1.35, 2.3, .8, .95, 1.15, 1.15, 1.3, 1.1, 1.8, 1.35, 1.15, 1.9], markup=(11,)),
+            Paragraph(f"b1 = {fmt(d.fres.b1.value, 3)}; ön çap = {fmt(d.fres.pre_diameter * MM)} mm", SMALL)]
+    if d.model is not None:
+        flow += [Paragraph("Mil modeli", H2), _table(
+            ["Hacim [mm³]", "Yoğunluk [kg/m³]", "Kütle [kg]", "STEP dosyası"],
+            [[fmt(d.model.volume * 1e9, 1), fmt(d.model.density, 0), fmt(d.model.mass, 4), d.model.path.name]],
+            [1, 1, 1, 2])]
+    elif d.inp.cad is not None:
+        flow.append(Paragraph("Mil hacmi ve kütlesi hesaplanmadı (STEP modeli üretilmedi).", SMALL))
+    return flow
+
+
+def _parts(d: ReportData) -> list:
+    if d.sres is None:
+        return []
+    rows = [r[:-1] + [_status(r[-1])] for r in part_rows(d.sres)]
+    if not rows:
+        return []
+    return [KeepTogether([Paragraph("D. Parça listesi", _style("h1b", 15, BOLD, spaceBefore=16, spaceAfter=8)),
+                          _table(list(PART_COLUMNS), rows,
+                                 [1.2, 1.2, 1.4, 4.2, 1.2, 1.5], markup=(5,))])]
+
+
+def _figures(d: ReportData) -> list:
+    if not d.images:
+        return []
+    flow: list = [PageBreak(), Paragraph("E. Grafikler", H1)]
+    max_h = A4[1] - 2 * MARGIN - 35 * mm
+    for i, (caption, path) in enumerate(d.images, start=1):
+        w, h = ImageReader(str(path)).getSize()
+        scale = min(WIDTH / w, max_h / h)
+        flow.append(KeepTogether([Image(str(path), w * scale, h * scale),
+                                  Paragraph(f"Şekil {i}. {escape(caption)}", CAPTION)]))
+    return flow
+
+
+def _assumptions_and_sources(d: ReportData) -> list:
+    items = list(STAGE1_ASSUMPTIONS)
+    if d.fres is not None:
+        items += STAGE2_ASSUMPTIONS
+    if d.sres is not None:
+        items += STAGE3_ASSUMPTIONS
+    if d.cad is not None or d.model is not None:
+        items += STAGE4_ASSUMPTIONS
+    cad = d.inp.cad
+    flow: list = [PageBreak(), Paragraph("F. Varsayımlar", H1), Paragraph("Yöntem varsayımları", H2),
+                  *_bullets(items)]
+    if cad is not None and cad.assumptions:
+        flow += [Paragraph("Kullanıcı kabulleri", H2), *_bullets(cad.assumptions)]
+    sources = cad.sources if cad is not None and cad.sources else DEFAULT_SOURCES
+    flow += [Spacer(1, 8 * mm), Paragraph("G. Kaynaklar", H1), *_bullets(sources)]
+    return flow
+
+
+def create_pdf(data: ReportData, path: str | Path) -> Path:
+    """Raporu yazar ve dosya yolunu döndürür."""
+    _register_fonts()
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cad = data.inp.cad
+    doc = SimpleDocTemplate(str(path), pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN,
+                            topMargin=MARGIN, bottomMargin=MARGIN, title="Mil Hesap Raporu",
+                            author=cad.author if cad is not None else "", initialFontName=FONT)
+    story = (_cover(data) + _inputs(data) + _calculations(data) + _summary(data) + _parts(data)
+             + _figures(data) + _assumptions_and_sources(data))
+    doc.build(story, canvasmaker=_NumberedCanvas)
+    return path

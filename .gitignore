@@ -1,0 +1,17 @@
+# Üretilen çıktılar
+cikti/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Sanal ortamlar
+.venv/
+venv/
+env/
+ENV/
+
+# Yerel ayarlar ve gizli bilgiler
+.claude/
+.streamlit/secrets.toml

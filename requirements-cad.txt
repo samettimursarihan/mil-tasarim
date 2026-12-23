@@ -1,0 +1,3 @@
+# Yalnızca --step seçeneği için gerekli
+-r requirements.txt
+cadquery>=2.5

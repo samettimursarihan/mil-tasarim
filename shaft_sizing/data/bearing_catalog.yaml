@@ -1,0 +1,18 @@
+# Sabit bilyalı rulman kataloğu
+# d: iç çap, D: dış çap, B: genişlik [mm]; C: dinamik, C0: statik yük sayısı [kN]
+bearings:
+  - {name: "6004", d_mm: 20, D_mm: 42, B_mm: 12, C_kn: 9.95, C0_kn: 5.0}
+  - {name: "6204", d_mm: 20, D_mm: 47, B_mm: 14, C_kn: 13.5, C0_kn: 6.55}
+  - {name: "6304", d_mm: 20, D_mm: 52, B_mm: 15, C_kn: 16.8, C0_kn: 7.8}
+  - {name: "6005", d_mm: 25, D_mm: 47, B_mm: 12, C_kn: 11.9, C0_kn: 6.55}
+  - {name: "6205", d_mm: 25, D_mm: 52, B_mm: 15, C_kn: 14.8, C0_kn: 7.8}
+  - {name: "6305", d_mm: 25, D_mm: 62, B_mm: 17, C_kn: 23.4, C0_kn: 11.6}
+  - {name: "6006", d_mm: 30, D_mm: 55, B_mm: 13, C_kn: 13.8, C0_kn: 8.3}
+  - {name: "6206", d_mm: 30, D_mm: 62, B_mm: 16, C_kn: 20.3, C0_kn: 11.2}
+  - {name: "6306", d_mm: 30, D_mm: 72, B_mm: 19, C_kn: 29.6, C0_kn: 16.0}
+  - {name: "6007", d_mm: 35, D_mm: 62, B_mm: 14, C_kn: 16.8, C0_kn: 10.2}
+  - {name: "6207", d_mm: 35, D_mm: 72, B_mm: 17, C_kn: 27.0, C0_kn: 15.3}
+  - {name: "6307", d_mm: 35, D_mm: 80, B_mm: 21, C_kn: 35.1, C0_kn: 19.0}
+  - {name: "6008", d_mm: 40, D_mm: 68, B_mm: 15, C_kn: 17.8, C0_kn: 11.6}
+  - {name: "6208", d_mm: 40, D_mm: 80, B_mm: 18, C_kn: 32.5, C0_kn: 19.0}
+  - {name: "6308", d_mm: 40, D_mm: 90, B_mm: 23, C_kn: 42.3, C0_kn: 24.0}

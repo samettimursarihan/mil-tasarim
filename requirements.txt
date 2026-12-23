@@ -1,0 +1,6 @@
+pyyaml>=6.0
+numpy>=1.24
+matplotlib>=3.7
+pytest>=7.0
+reportlab>=4.0
+pymupdf>=1.24

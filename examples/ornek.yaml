@@ -1,0 +1,20 @@
+# Mil boyutlandırma girdisi – referans durum
+power_kw: 5            # güç [kW]
+speed_rpm: 1000        # devir [d/dk]
+
+bearings:
+  a_mm: 0              # A yatağı konumu [mm]
+  b_mm: 200            # B yatağı konumu [mm]
+
+gear:                  # düz dişli
+  x_mm: 100            # konum [mm]
+  pitch_diameter_mm: 100   # taksimat çapı [mm]
+  pressure_angle_deg: 20   # kavrama açısı [°]
+
+coupling:              # tork girişi, radyal kuvvet yok
+  x_mm: 260            # konum [mm]
+
+material:
+  yield_strength_mpa: 370  # akma dayanımı Re [MPa]
+
+safety_factor: 2       # emniyet katsayısı S

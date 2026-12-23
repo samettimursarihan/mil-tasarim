@@ -1,0 +1,440 @@
+"""Mil boyutlandırma arayüzü: streamlit run app.py
+
+Yalnızca girdi toplar ve sonuç gösterir; hesaplar shaft_sizing paketindedir.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import streamlit as st
+
+from shaft_sizing import form_data as fd
+from shaft_sizing import step_worker
+from shaft_sizing.cad_checks import KIND_WARNING
+from shaft_sizing.cad_report import print_cad_report
+from shaft_sizing.fatigue import STATUS_FAIL
+from shaft_sizing.fatigue_report import SECTION_COLUMNS, fmt_safety, print_fatigue_report, section_rows
+from shaft_sizing.fatigue_tables import SURFACE_NAMES
+from shaft_sizing.input_loader import InputError, parse_input
+from shaft_sizing.pipeline import Analysis, create_plots, write_pdf
+from shaft_sizing.report import STAGE1_COLUMNS, fmt, print_report, side_label, stage1_row
+from shaft_sizing.selection_report import PART_COLUMNS, failure_reasons, part_rows, print_selection_report
+
+EXAMPLES = Path(__file__).resolve().parent / "examples"
+DEFAULT_EXAMPLE = "tasarim_cad"
+STATE = st.session_state
+TMP_PREFIX = "mil_arayuz_"
+LEFTOVER_AGE_S = 2 * 24 * 3600
+CATALOG_WARNING = ("Tasarım dosyasındaki rulman kataloğu yolu ('bearings_design.catalog') kullanılmadı. Arayüz, dosyada "
+                   "yazan yolları açmaz; hesap paketteki katalogla yapıldı.")
+
+# Streamlit'in yükleme kutusundaki İngilizce yazıları Türkçeleştirir ve altı sekmeyi panele sığdırır.
+CSS = """<style>
+[data-testid="stFileUploaderDropzone"] button p {font-size: 0;}
+[data-testid="stFileUploaderDropzone"] button p::after {content: "Dosya seç"; font-size: .875rem;}
+[data-testid="stFileUploaderDropzoneInstructions"] span {font-size: 0;}
+[data-testid="stFileUploaderDropzoneInstructions"] span::after {content: "ya da buraya sürükleyin"; font-size: .875rem;}
+[data-testid="stSidebar"] [role="tablist"] {gap: .5rem;}
+[data-testid="stSidebar"] [role="tab"] p {font-size: .74rem;}
+</style>"""
+
+
+# --------------------------------------------------------------------------- oturum ve yükleme
+
+def set_form(raw: bytes, stem: str) -> None:
+    """Yeni girdiyi yükler. `rev` tüm alanların anahtarını değiştirir; eski formdan değer kalmaz."""
+    data, had_catalog = fd.strip_catalog(fd.read_yaml(raw))
+    form = fd.form_from_data(data)
+    STATE.form, STATE.catalog_ignored = form, had_catalog
+    STATE.stem = re.sub(r"[^\w\-]+", "_", stem).strip("_")[:60] or "mil"
+    STATE.rev = STATE.get("rev", 0) + 1
+    STATE.load_error = None
+
+
+def remove_leftovers() -> None:
+    """Komut penceresi kapatılınca silinemeyen, 2 günden eski arayüz klasörlerini temizler."""
+    for folder in Path(tempfile.gettempdir()).glob(f"{TMP_PREFIX}*"):
+        try:
+            if time.time() - folder.stat().st_mtime > LEFTOVER_AGE_S:
+                shutil.rmtree(folder, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def init_state() -> None:
+    if "rev" not in STATE:
+        remove_leftovers()
+        # Klasör, oturum kapanıp bu nesne silinince kendiliğinden temizlenir.
+        STATE.tmp = tempfile.TemporaryDirectory(prefix=TMP_PREFIX, ignore_cleanup_errors=True)
+        STATE.result, STATE.files, STATE.outdated = None, {}, False
+        STATE.upload_rev = 0
+        STATE.example = DEFAULT_EXAMPLE
+        set_form((EXAMPLES / f"{DEFAULT_EXAMPLE}.yaml").read_bytes(), DEFAULT_EXAMPLE)
+
+
+def on_example() -> None:
+    if STATE.example is None:
+        return
+    set_form((EXAMPLES / f"{STATE.example}.yaml").read_bytes(), STATE.example)
+    STATE.upload_rev += 1       # yükleme kutusundaki eski dosya adını da temizle
+
+
+def on_upload() -> None:
+    file = STATE.get(f"upload_{STATE.upload_rev}")
+    STATE.load_error = None
+    if file is None:
+        return
+    try:
+        # Sınırı aşan dosyayı belleğe kopyalamadan reddet
+        raw = file.getvalue() if file.size <= fd.MAX_YAML_BYTES else bytes(fd.MAX_YAML_BYTES + 1)
+        set_form(raw, Path(file.name).stem)
+        STATE.example = None
+    except InputError as exc:
+        STATE.load_error = str(exc)
+
+
+def on_edit() -> None:
+    STATE.load_error = None
+
+
+# --------------------------------------------------------------------------- form
+
+class Form:
+    """Alanları çizer ve güncel değerleri `values` içinde toplar."""
+
+    def __init__(self, base: dict[str, Any], rev: int):
+        self.base, self.rev, self.values = base, rev, {}
+
+    def _common(self, field: str) -> dict[str, Any]:
+        return {"key": f"{field}_{self.rev}", "on_change": on_edit}
+
+    def number(self, box, field: str, label: str, step: float = 1.0, disabled: bool = False) -> None:
+        self.values[field] = box.number_input(label, value=self.base[field], step=step, format="%g",
+                                              disabled=disabled, **self._common(field))
+
+    def text(self, box, field: str, label: str, disabled: bool = False) -> None:
+        self.values[field] = box.text_input(label, value=self.base[field], disabled=disabled, **self._common(field))
+
+    def area(self, box, field: str, label: str) -> None:
+        self.values[field] = box.text_area(label, value=self.base[field], height=150, **self._common(field))
+
+    def toggle(self, box, field: str, label: str) -> bool:
+        self.values[field] = box.toggle(label, value=self.base[field], **self._common(field))
+        return self.values[field]
+
+    def select(self, box, field: str, label: str, options: list[str], disabled: bool = False) -> None:
+        value = self.base[field]
+        self.values[field] = box.selectbox(label, options, index=options.index(value) if value else None,
+                                           placeholder="Seçin", disabled=disabled, **self._common(field))
+
+    def table(self, box, field: str, columns: dict[str, str], config: dict[str, Any], disabled: bool) -> None:
+        types = {c: "object" if c in fd.TEXT_COLUMNS else "float64" for c in columns}
+        frame = pd.DataFrame(self.base[field], columns=list(columns)).astype(types)
+        edited = box.data_editor(frame, column_config=config, num_rows="dynamic", hide_index=True,
+                                 disabled=disabled, width="stretch", placeholder="–", **self._common(field))
+        self.values[field] = [{c: None if pd.isna(v) else v for c, v in row.items()}
+                              for row in edited.to_dict("records")]
+
+
+def number_columns(columns: dict[str, str]) -> dict[str, Any]:
+    return {c: st.column_config.NumberColumn(label) for c, label in columns.items()}
+
+
+def render_form() -> dict[str, Any]:
+    f = Form(STATE.form, STATE.rev)
+    tabs = st.tabs(["Yük ve konumlar", "Malzeme ve yüzey", "Kademeler", "Kritik kesitler", "Rulman ve feder",
+                    "Yuvarlatma ve rapor"])
+
+    with tabs[0]:
+        a, b = st.columns(2)
+        f.number(a, "power_kw", "Güç [kW]", 0.5)
+        f.number(b, "speed_rpm", "Devir [d/dk]", 50.0)
+        f.number(a, "bearing_a_mm", "A yatağı x [mm]")
+        f.number(b, "bearing_b_mm", "B yatağı x [mm]")
+        f.number(a, "gear_x_mm", "Dişli x [mm]")
+        f.number(b, "coupling_x_mm", "Kaplin x [mm]")
+        f.number(a, "pitch_diameter_mm", "Dişli taksimat çapı [mm]")
+        f.number(b, "pressure_angle_deg", "Kavrama açısı [°]", 0.5)
+        f.number(a, "safety_factor", "Emniyet katsayısı S", 0.1)
+
+    with tabs[1]:
+        f.number(st, "yield_strength_mpa", "Akma dayanımı Re [MPa]", 5.0)
+        on = f.toggle(st, "fatigue_on", "Kademeli mil ve yorulma hesabı")
+        st.caption("Kapalıyken yalnızca 1. aşama (sabit çaplı mil) hesaplanır.")
+        a, b = st.columns(2)
+        f.number(a, "fatigue_strength_mpa", "Sürekli mukavemet σ_eD [MPa]", 5.0, not on)
+        f.number(b, "bending_yield_mpa", "Eğilme akma sınırı σ_eAk [MPa]", 5.0, not on)
+        f.number(a, "tensile_strength_mpa", "Çekme dayanımı Rm [MPa]", 5.0, not on)
+        f.number(b, "shear_allowable_mpa", "Ön çap için τ_em [MPa]", 1.0, not on)
+        f.select(st, "surface", "Yüzey kalitesi", list(SURFACE_NAMES.values()), not on)
+
+    with tabs[2]:
+        st.caption("Ölçüler mm. Satır eklemek için tablonun altındaki boş satıra yazın; silmek için satırı seçip "
+                   "çöp kutusuna basın.")
+        f.table(st, "steps", fd.STEP_COLUMNS, number_columns(
+            {"start_mm": "Başlangıç", "end_mm": "Bitiş", "diameter_mm": "Çap"}), not on)
+
+    with tabs[3]:
+        st.caption("Her kesitte ya βk ya da αk ile ηk doldurulur. x mm cinsindendir.")
+        text = st.column_config.TextColumn
+        f.table(st, "sections", fd.SECTION_COLUMNS, {
+            "name": text("Ad"), "notch": text("Çentik türü"),
+            **number_columns({"x_mm": "x", "beta_k": "βk", "alpha_k": "αk", "eta_k": "ηk"})}, not on)
+
+    with tabs[4]:
+        on_b = f.toggle(st, "bearings_on", "Rulman seçimi")
+        f.number(st, "life_hours", "Hedef ömür Lh [saat]", 1000.0, not on_b)
+        for loc, title in fd.KEY_TITLES.items():
+            on_k = f.toggle(st, f"{loc}_key_on", title)
+            a, b = st.columns(2)
+            f.text(a, f"{loc}_key_name", "Ad", not on_k)
+            f.select(b, f"{loc}_key_form", "Form", list(fd.KEY_FORMS), not on_k)
+            f.number(a, f"{loc}_key_hub_width_mm", "Göbek genişliği [mm]", 1.0, not on_k)
+            f.number(b, f"{loc}_key_p_shaft_allow_mpa", "p_mil [MPa]", 5.0, not on_k)
+            f.number(a, f"{loc}_key_p_hub_allow_mpa", "p_göbek [MPa]", 5.0, not on_k)
+            f.number(b, f"{loc}_key_tau_allow_mpa", "τ [MPa]", 5.0, not on_k)
+
+    with tabs[5]:
+        f.text(st, "author", "Hazırlayan")
+        f.text(st, "project", "Proje adı")
+        on_g = f.toggle(st, "geometry_on", "Yuvarlatma ve pah")
+        f.table(st, "fillets", fd.FILLET_COLUMNS,
+                number_columns({"x_mm": "Kademe geçişi x [mm]", "r_mm": "Yarıçap r [mm]"}), not on_g)
+        a, b = st.columns(2)
+        f.number(a, "chamfer_mm", "Uç pahı [mm × 45°]", 0.5, not on_g)
+        f.number(b, "density_kg_m3", "Yoğunluk [kg/m³]", 10.0, not on_g)
+        f.area(st, "sources", "Kaynaklar (her satır bir madde)")
+        f.area(st, "assumptions", "Kullanıcı kabulleri (her satır bir madde)")
+    return f.values
+
+
+# --------------------------------------------------------------------------- hesap
+
+def digest_of(data: dict[str, Any]) -> str:
+    text = json.dumps([data, STATE.stem], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def discard_results() -> None:
+    """Eski girdinin sonuçlarını ve dosyalarını siler."""
+    STATE.outdated = STATE.outdated or bool(STATE.files)
+    STATE.result, STATE.files = None, {}
+    for item in Path(STATE.tmp.name).iterdir():
+        shutil.rmtree(item, ignore_errors=True)
+
+
+def compute(form: dict[str, Any]) -> dict[str, Any]:
+    """Güncel girdinin sonucu. Girdi değişmediyse saklanan sonucu döndürür."""
+    data = fd.form_to_data(form)
+    digest = digest_of(data)
+    if STATE.result is not None and STATE.result["digest"] == digest:
+        return STATE.result
+    discard_results()
+    analysis = Analysis(parse_input(data)).run()
+    folder = Path(STATE.tmp.name) / digest[:16]
+    STATE.result = {"digest": digest, "data": data, "analysis": analysis, "folder": folder, "stem": STATE.stem,
+                    "images": create_plots(analysis, folder, STATE.stem)}
+    return STATE.result
+
+
+def current_file(result: dict[str, Any], kind: str) -> dict[str, Any] | None:
+    item = STATE.files.get(kind)
+    return item if item is not None and item["digest"] == result["digest"] else None
+
+
+def make_step(result: dict[str, Any]) -> None:
+    STATE.files.pop("step", None)
+    model = step_worker.generate_step(result["data"], result["folder"] / f"{result['stem']}_mil.step")
+    STATE.files["step"] = {"digest": result["digest"], "path": model.path, "model": model}
+
+
+def make_pdf(result: dict[str, Any]) -> None:
+    STATE.files.pop("pdf", None)
+    step = current_file(result, "step")
+    model = step["model"] if step else None
+    path = write_pdf(result["analysis"], result["images"], result["folder"] / f"{result['stem']}_rapor.pdf", model)
+    STATE.files["pdf"] = {"digest": result["digest"], "path": path, "model": model}
+
+
+# --------------------------------------------------------------------------- sonuç ekranı
+
+def render_header(a: Analysis, model) -> None:
+    if a.overall is None:
+        st.info("**Uygunluk kontrolü yapılmadı** (yalnızca 1. aşama)")
+    elif a.overall.startswith(STATUS_FAIL):
+        st.error(f"### GENEL SONUÇ: {a.overall}")
+    elif "eksik" in a.overall:
+        st.warning(f"### GENEL SONUÇ: {a.overall}")
+    else:
+        st.success(f"### GENEL SONUÇ: {a.overall}")
+
+    lowest, notices = a.lowest_fatigue(), a.notices(model)
+    warnings = sum(n.kind == KIND_WARNING for n in notices)
+    names = [f"{b.selected.name if b.selected else 'yok'}" for b in a.sres.bearings] if a.sres is not None else []
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("d_min (1. aşama)", f"{fmt(a.res.min_diameter * 1e3)} mm")
+    if lowest is None:
+        c2.metric("En düşük S_yorulma", "–")
+    else:
+        g = lowest.governing
+        c2.metric("En düşük S_yorulma", fmt_safety(g.stress.safety_fatigue))
+        side = side_label(g.side) if len(lowest.sides) > 1 else ""
+        c2.caption(f"{lowest.section.name}, x = {fmt(lowest.section.x * 1e3, 1)}{side} mm")
+    c3.metric("Rulmanlar (A / B)", " / ".join(names) or "–")
+    c4.metric("Uyarı sayısı", str(warnings))
+    c4.caption(f"ayrıca {len(notices) - warnings} not")
+
+
+def render_files(result: dict[str, Any]) -> None:
+    a: Analysis = result["analysis"]
+    reason = None
+    if not step_worker.cadquery_available():
+        reason = "STEP üretilemiyor: cadquery kurulu değil. Kurulum: pip install -r requirements-cad.txt"
+    elif a.fres is None:
+        reason = "STEP üretilemiyor: kademeli mil tanımı kapalı ('Malzeme ve yüzey' sekmesi)."
+
+    both, pdf, step = st.columns(3)
+    jobs: list = []
+    if both.button("PDF + STEP üret", key="make_both", type="primary", disabled=reason is not None, width="stretch"):
+        jobs = [make_step, make_pdf]
+    if pdf.button("PDF üret", key="make_pdf", width="stretch"):
+        jobs = [make_pdf]
+    if step.button("STEP üret", key="make_step", disabled=reason is not None, width="stretch"):
+        jobs = [make_step]
+    if reason is not None:
+        st.caption(reason)
+
+    if jobs:
+        STATE.outdated = False
+        try:
+            with st.spinner("Dosyalar hazırlanıyor…"):
+                for job in jobs:
+                    job(result)
+        except ValueError as exc:
+            st.error(str(exc))
+        except Exception as exc:
+            st.error(f"Dosya üretilirken beklenmeyen bir hata oluştu ({type(exc).__name__}).")
+
+    pdf_file, step_file = current_file(result, "pdf"), current_file(result, "step")
+    if STATE.outdated:
+        st.info("Girdi değişti; önceki PDF ve STEP dosyaları geçersiz. Dosyaları yeniden üretin.")
+    _, pdf, step = st.columns(3)
+    if pdf_file:
+        pdf.download_button("PDF indir", pdf_file["path"].read_bytes(), pdf_file["path"].name, "application/pdf",
+                            key="get_pdf", width="stretch", on_click="ignore")
+        if pdf_file["model"] is None:
+            pdf.caption("Bu PDF'te hacim ve kütle yok. Eklemek için “PDF + STEP üret”i kullanın.")
+    if step_file:
+        m = step_file["model"]
+        step.download_button("STEP indir", step_file["path"].read_bytes(), step_file["path"].name, "model/step",
+                             key="get_step", width="stretch", on_click="ignore")
+        step.caption(f"V = {fmt(m.volume * 1e9, 1)} mm³, m = {fmt(m.mass, 4)} kg")
+
+
+def report_text(print_function, *args, **kwargs) -> str:
+    lines: list[str] = []
+    print_function(*args, out=lines.append, **kwargs)
+    return "\n".join(lines).strip("\n")
+
+
+def render_tabs(result: dict[str, Any], model) -> None:
+    a: Analysis = result["analysis"]
+    summary, charts, steps, parts, notes = st.tabs(["Özet", "Grafikler", "Hesap adımları", "Parça listesi", "Uyarılar"])
+
+    with summary:
+        reasons = failure_reasons(a.fres, a.sres)
+        if reasons:
+            st.markdown("**YETERSİZ gerekçeleri**\n" + "\n".join(f"- {r}" for r in reasons))
+        st.markdown("**1. aşama**")
+        st.dataframe(pd.DataFrame([stage1_row(a.res)], columns=list(STAGE1_COLUMNS)), hide_index=True)
+        if a.fres is not None:
+            st.markdown("**Kritik kesitler** (gerilmeler MPa, x ve çaplar mm)")
+            st.dataframe(pd.DataFrame(section_rows(a.fres), columns=list(SECTION_COLUMNS)), hide_index=True)
+
+    with charts:
+        for caption, path in result["images"]:
+            st.image(path.read_bytes(), caption=caption, width="stretch", alt=caption)
+
+    with steps:
+        with st.expander("1. aşama: statik hesap", expanded=True):
+            st.code(report_text(print_report, a.inp, a.res), language=None)
+        if a.fres is not None:
+            with st.expander("2. aşama: yorulma"):
+                st.code(report_text(print_fatigue_report, a.inp, a.fres, details_only=True), language=None)
+        if a.sres is not None:
+            with st.expander("3. aşama: rulman, feder, montaj"):
+                st.code(report_text(print_selection_report, a.inp, a.sres, details_only=True), language=None)
+        if (a.cad is not None and a.cad.fillets) or model is not None:
+            with st.expander("4. aşama: mil geometrisi"):
+                st.code(report_text(print_cad_report, a.cad, model, details_only=True), language=None)
+
+    with parts:
+        rows = part_rows(a.sres) if a.sres is not None else []
+        if rows:
+            st.dataframe(pd.DataFrame(rows, columns=list(PART_COLUMNS)), hide_index=True)
+        else:
+            st.info("Parça listesi için rulman ya da feder seçimini açın.")
+
+    with notes:
+        notices = a.notices(model)
+        if not notices:
+            st.info("Uyarı yok.")
+        for n in notices:
+            (st.warning if n.kind == KIND_WARNING else st.info)(f"**{n.kind}:** {n.text}")
+
+
+# --------------------------------------------------------------------------- sayfa
+
+def main() -> None:
+    st.set_page_config(page_title="Mil boyutlandırma", layout="wide", initial_sidebar_state=620)
+    st.html(CSS)
+    init_state()
+
+    with st.sidebar:
+        st.subheader("Girdiler")
+        st.selectbox("Örnek", sorted(p.stem for p in EXAMPLES.glob("*.yaml")), key="example", on_change=on_example,
+                     index=None, placeholder="Örnek seçin")
+        st.file_uploader("Kayıtlı tasarımı aç (.yaml)", type=["yaml", "yml"], key=f"upload_{STATE.upload_rev}",
+                         on_change=on_upload, help="En fazla 1 MB, UTF-8 kodlamalı tasarım dosyası.")
+        save_slot = st.container()
+        form = render_form()
+
+    st.title("Mil boyutlandırma")
+    if STATE.load_error:
+        st.error(f"Tasarım dosyası açılamadı. {STATE.load_error}")
+        st.caption("Soldaki form önceki girdiyi gösteriyor. Dosyayı düzeltip yeniden açın, dosyayı kaldırın "
+                   "ya da bir örnek seçin.")
+        return
+    if STATE.catalog_ignored:
+        st.warning(CATALOG_WARNING)
+    try:
+        result = compute(form)
+    except Exception as exc:
+        discard_results()
+        known = isinstance(exc, ValueError)     # InputError, DesignError
+        st.error(f"Girdi hatası: {exc}" if known
+                 else f"Hesap beklenmeyen bir hatayla durdu ({type(exc).__name__}). Girdileri kontrol edin.")
+        return
+
+    save_slot.download_button("Tasarımı kaydet", fd.dump_yaml(result["data"]), f"{result['stem']}.yaml",
+                              "application/yaml", key="get_yaml", on_click="ignore", width="stretch")
+    # Üst bölüm ve sekmeler, yeni üretilen STEP'in uyarılarını da göstersin diye dosyalardan sonra dolar
+    header = st.container()
+    render_files(result)
+    step = current_file(result, "step")
+    model = step["model"] if step else None
+    with header:
+        render_header(result["analysis"], model)
+    render_tabs(result, model)
+
+
+main()

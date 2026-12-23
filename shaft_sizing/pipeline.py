@@ -1,0 +1,99 @@
+"""Tüm aşamaları sırayla çalıştıran ortak akış (komut satırı ve arayüz bunu kullanır)."""
+
+from __future__ import annotations
+
+import math
+import threading
+from functools import cached_property
+from pathlib import Path
+
+from .cad_checks import CadCheckResult, Notice, check_cad, collect_notices
+from .cad_model import ModelResult
+from .calculations import analyze_shaft
+from .fatigue import FatigueResult, SectionResult, analyze_fatigue
+from .fatigue_plotting import plot_profile, plot_smith
+from .models import ShaftInput, ShaftResult
+from .plotting import plot_diagrams
+from .selection import SelectionResult, analyze_selection
+
+# pyplot tek bir genel durum kullanır; arayüzde iki oturum aynı anda çizim yapmamalı.
+_PLOT_LOCK = threading.Lock()
+
+
+class Analysis:
+    """Bir girdinin sonuçları. Her aşama ilk istendiğinde hesaplanır ve saklanır."""
+
+    def __init__(self, inp: ShaftInput):
+        self.inp = inp
+
+    @cached_property
+    def res(self) -> ShaftResult:
+        return analyze_shaft(self.inp)
+
+    @cached_property
+    def fres(self) -> FatigueResult | None:
+        return analyze_fatigue(self.inp, self.res) if self.inp.fatigue is not None else None
+
+    @cached_property
+    def sres(self) -> SelectionResult | None:
+        wanted = self.inp.bearing_design is not None or bool(self.inp.keys)
+        return analyze_selection(self.inp, self.res, self.fres) if self.fres is not None and wanted else None
+
+    @cached_property
+    def cad(self) -> CadCheckResult | None:
+        if self.inp.fatigue is None or self.inp.cad is None:
+            return None
+        return check_cad(self.inp.fatigue.steps, self.inp.cad, self.sres)
+
+    @property
+    def overall(self) -> str | None:
+        """Genel sonuç; yalnızca 1. aşama varsa None."""
+        if self.sres is not None:
+            return self.sres.overall_status
+        return self.fres.overall_status if self.fres is not None else None
+
+    def run(self) -> Analysis:
+        """Tüm aşamaları hemen hesaplar; hatalar burada ortaya çıkar."""
+        _ = self.res, self.fres, self.sres, self.cad
+        return self
+
+    def notices(self, model: ModelResult | None = None) -> list[Notice]:
+        return collect_notices(self.fres, self.sres, self.cad, model.warnings if model is not None else ())
+
+    def lowest_fatigue(self) -> SectionResult | None:
+        """S_yorulma değeri en küçük kesit; eğilme olan kesit yoksa None."""
+        if self.fres is None:
+            return None
+        loaded = [s for s in self.fres.sections
+                  if s.governing.stress is not None and math.isfinite(s.governing.stress.safety_fatigue)]
+        return min(loaded, key=lambda s: s.governing.stress.safety_fatigue, default=None)
+
+
+def create_plots(a: Analysis, out_dir: str | Path, stem: str) -> list[tuple[str, Path]]:
+    """PNG'leri yazar; (başlık, dosya) listesi döndürür."""
+    out = Path(out_dir)
+    with _PLOT_LOCK:
+        images = [("Kesme kuvveti, eğilme momenti ve tork diyagramları",
+                   plot_diagrams(a.inp, a.res, out / f"{stem}_diyagramlar.png"))]
+        if a.fres is not None:
+            images.append(("Kademeli mil profili",
+                           plot_profile(a.inp, a.fres, out / f"{stem}_profil.png", selection=a.sres)))
+            images.append(("Eğilme Smith diyagramı", plot_smith(a.inp, a.fres, out / f"{stem}_smith.png")))
+    return images
+
+
+def check_reportlab() -> None:
+    """reportlab eksikse Türkçe hata verir."""
+    try:
+        import reportlab  # noqa: F401
+    except ImportError as exc:
+        raise ValueError("PDF raporu için reportlab gerekli ama kurulu değil. Kurulum: "
+                         "pip install -r requirements.txt") from exc
+
+
+def write_pdf(a: Analysis, images: list[tuple[str, Path]], path: str | Path,
+              model: ModelResult | None = None) -> Path:
+    check_reportlab()
+    from .pdf_report import ReportData, create_pdf
+    return create_pdf(ReportData(a.inp, a.res, a.fres, a.sres, a.cad, model, tuple(a.notices(model)),
+                                 tuple(images)), path)
