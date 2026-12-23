@@ -8,6 +8,7 @@ klasöründe çalıştırılır.
 - [2. Aşama – Kademeli mil ve yorulma](#2-aşama--kademeli-mil-ve-yorulma)
 - [3. Aşama – Rulman ve feder seçimi](#3-aşama--rulman-ve-feder-seçimi)
 - [4. Aşama – PDF hesap raporu ve STEP modeli](#4-aşama--pdf-hesap-raporu-ve-step-modeli)
+- [5. Aşama – Rijitlik](#5-aşama--rijitlik-sehim-eğim-kritik-devir-ve-burulma)
 - [Arayüz](#arayüz)
 
 ## 1. Aşama – Statik Hesap
@@ -341,6 +342,80 @@ doğrudan sonlandırır (`__main__.exit_process`, `tests/conftest.py`).
 
 ---
 
+## 5. Aşama – Rijitlik: Sehim, Eğim, Kritik Devir ve Burulma
+
+`stiffness` bloğu isteğe bağlıdır ve `fatigue.steps` (kademeler) gerektirir. Blok
+yoksa önceki aşamaların çıktısı değişmez.
+
+```bash
+python -m shaft_sizing examples/tasarim_rijitlik.yaml --pdf
+# ek PNG: cikti/tasarim_rijitlik_sehim.png
+```
+
+### `stiffness` bloğu
+
+| Alan | Açıklama | Varsayılan |
+|---|---|---|
+| `gear_mass_kg`, `coupling_mass_kg` | Dişli ve kaplin kütlesi [kg]; 0 olabilir | zorunlu |
+| `e_gpa`, `g_gpa` | Elastisite ve kayma modülü [GPa] | 210, 81 |
+| `density_kg_m3` | Yoğunluk; `cad` bloğunda yazılmışsa o kullanılır | 7850 |
+| `limits.deflection_ratio` | Sehim sınırı / yataklar arası uzaklık l | 0,0005 |
+| `limits.slope_rad` | Eğim sınırı [rad] | 0,001 |
+| `limits.twist_rad_per_m` | Önerilen burulma sınırı [rad/m] | 0,005 |
+| `limits.critical_low`, `limits.critical_high` | Yasak n/n_kr bölgesi | 0,85 ve 1,25 |
+
+### Rijitlik hesabı
+
+1. Mil, Euler-Bernoulli kiriş elemanlarına bölünür. Mil uçları, kademe sınırları,
+   yataklar, dişli ve kaplin düğümdür; en büyük eleman boyu mil boyunun 1/60'ıdır.
+2. Yük F = √(Ft² + Fr²) dişlidedir ve K·u = F çözülür. Sehimde artı yön yük
+   yönüdür. En büyük değerler elemanların içinde de aranır.
+3. Kritik devirler det(K − ω²·M) = 0 denkleminden bulunur; ilk üçü yazılır. M,
+   milin tutarlı kütle matrisi ile dişli ve kaplinin noktasal kütlelerinden oluşur.
+4. El kontrolü: c = F/y, ω = √(c/m), yalnız dişli kütlesiyle. Karara katılmaz;
+   dişli kütlesi 0 ise yapılmaz.
+5. Burulma: dişli ile kaplin arasında φ = Σ T·L/(G·Ip). Ortalama (φ/L), en büyük
+   yerel değer ve sınırı sağlayan düz mil çapı d = [32T/(π·G·φ')]^(1/4) yazılır.
+
+### Karar
+
+| Durum | Sonuç |
+|---|---|
+| En büyük sehim ya da en büyük eğim (tüm mil) sınırı aşıyor | YETERSİZ |
+| n, ilk üç kritik devirden birinin 0,85–1,25 katı arasında (sınırlar dahil) | YETERSİZ |
+| Hiçbir bölgede değil ama n > 1,25·n_kr1 | UYGUN + uyarı: mil yol alırken rezonanstan geçer |
+| n > 0,85·n_kr3 | Uyarı: daha yüksek modlar kontrol edilmedi |
+| En büyük yerel burulma sınırı aşıyor | Yalnız uyarı |
+
+Rijitlik kararı genel sonuca katılır. YETERSİZ gerekçesinde sınırın nerede ve ne
+kadar aşıldığı yazılır.
+
+### 5. aşama varsayımları
+
+- **Yataklar rijittir.** Gerçek rulmanlar, yatak yuvaları ve gövde esner. Bu
+  esneklik sistemi yumuşatır; **gerçek kritik devir hesaplanandan düşük**, gerçek
+  sehim daha büyüktür. Devir yasak bölgenin altına yakınsa bu fark önemlidir.
+- **Jiroskopik etki yoktur.** Dişli ve kaplin noktasal kütledir; dönme
+  eylemsizlikleri de hesaba katılmaz.
+- **Feder yuvaları ihmal edilir.** Yuvalar rijitliği biraz azaltır; gerçek sehim
+  ve burulma biraz daha büyüktür.
+- **Göbekler ihmal edilir.** Dişli ve kaplin göbeklerinin mili rijitleştirmesi
+  hesaba katılmaz.
+- Kayma şekil değişimi ve kesitlerin dönme eylemsizliği yoktur. Kısa ve kalın
+  millerde, özellikle ikinci ve üçüncü kritik devir bu yüzden yüksek çıkar.
+- Sehim yalnızca dişli kuvvetinden hesaplanır; ağırlıkların sehmi katılmaz.
+- Sönüm, balanssızlık ve burulma titreşimi incelenmez.
+
+### Modüller
+
+| Modül | Görev |
+|---|---|
+| `shaft_sizing/stiffness.py` | Kiriş modeli, kritik devirler, burulma ve karar |
+| `shaft_sizing/stiffness_report.py` | Hesap adımları ve özet tablolar |
+| `shaft_sizing/stiffness_plotting.py` | Şekil değişimi, sehim ve eğim grafiği |
+
+---
+
 ## Arayüz
 
 ```bash
@@ -363,6 +438,8 @@ Kapatmak için açılan komut penceresini kapatın.
 - **Sonuçlar:** Üstte genel sonuç, d_min, en düşük S_yorulma, rulmanlar ve uyarı
   sayısı; altta Özet, Grafikler, Hesap adımları, Parça listesi ve Uyarılar sekmeleri.
   Girdi hatalıysa yalnızca Türkçe hata mesajı görünür, eski sonuçlar kaldırılır.
+- **Rijitlik:** Hesap, sol paneldeki "Rijitlik" sekmesinden açılır. Açıkken sonuçlarda da
+  "Rijitlik" sekmesi görünür.
 - **PDF ve STEP:** Düğmeyle üretilir, sonra indirilir. "PDF + STEP üret" önce
   STEP'i, sonra hacim ve kütleyi içeren PDF'i üretir. Girdi değişince eski dosyalar
   silinir. cadquery yoksa STEP düğmeleri pasiftir, PDF yine üretilebilir.

@@ -4,7 +4,7 @@
 
 Bir düz dişli ve bir kaplin taşıyan, iki yataklı kademeli milleri boyutlandıran
 Python programı. Statik ve yorulma hesabını yapar, rulman ve feder seçer, montajı
-kontrol eder; sonucu adım adım gösterir, PDF rapor ve STEP modeli üretir.
+kontrol eder, sehim ve kritik devri hesaplar; sonucu adım adım gösterir, PDF rapor ve STEP modeli üretir.
 
 ![Arayüz: girdiler solda, genel sonuç ve kritik kesit tablosu sağda](docs/arayuz_ozet.png)
 
@@ -17,6 +17,7 @@ kontrol eder; sonucu adım adım gösterir, PDF rapor ve STEP modeli üretir.
 - **Rulman seçimi:** hedef ömre göre katalogdan sabit bilyalı rulman, statik emniyet kontrolü
 - **Feder seçimi:** standart kesit ve boy, ezilme ve kesme kontrolü
 - **Montaj ve çakışma kontrolü:** her parçanın hangi uçtan takılabildiği
+- **Rijitlik (isteğe bağlı):** sehim ve eğim, ilk üç kritik devir, burulma açısı
 - **Çıktılar:** adım adım hesap, grafikler, PDF hesap raporu, STEP katı modeli
 - **İki kullanım yolu:** tarayıcıda Türkçe arayüz ya da komut satırı
 
@@ -65,6 +66,22 @@ python -m shaft_sizing examples/tasarim_cad.yaml --pdf --step
 
 Üretilen dosyalar: [PDF rapor](docs/ornek_rapor.pdf) · [STEP modeli](docs/ornek_mil.step)
 
+### Rijitlik
+
+[examples/tasarim_rijitlik.yaml](examples/tasarim_rijitlik.yaml): aynı mil, 2,0 kg
+dişli ve 1,5 kg kaplin ile.
+
+| Büyüklük | Sonuç | Sınır |
+|---|---|---|
+| En büyük sehim | 22,40 µm (sağ uç) | 100 µm |
+| En büyük eğim | 2,879·10⁻⁴ rad (A yatağı) | 0,001 rad |
+| Kritik devirler | 29.729 / 56.217 / 398.260 d/dk | n/n_kr 0,85–1,25 dışında |
+| En büyük burulma | 0,0256 rad/m (Ø22 kademesi) | 0,005 rad/m, aşılıyor (yalnız uyarı) |
+
+![Rijitlik sekmesi: karar, özet tablo ve kritik devirler](docs/arayuz_rijitlik.png)
+
+### Grafikler
+
 ![Kesme, moment ve tork diyagramları, mil profili ve Smith diyagramı](docs/arayuz_grafikler.png)
 
 <details>
@@ -84,6 +101,8 @@ python -m shaft_sizing examples/tasarim_cad.yaml --pdf --step
 
 - Tepkiler, gerilmeler, emniyet katsayıları, rulman ömrü ve feder boyları,
   önceden belirlenmiş beklenen değerlerle %0,1 bağıl toleransla karşılaştırılır.
+- Sehim ve kritik devir, düz mil için kitap formülleriyle ayrıca karşılaştırılır;
+  eleman boyu yarıya indirildiğinde sonuç %0,01'den az değişir.
 - Kuvvet ve moment dengesi iki düzlemde ayrıca denetlenir.
 - STEP modelinin hacmi analitik hesapla karşılaştırılır; dosya yeniden okunarak kontrol edilir.
 - Hatalı girdi, YETERSİZ sonuç, PDF içeriği ve arayüz davranışı da test edilir.
@@ -99,7 +118,11 @@ sonlu elemanlar analiziyle karşılaştırılmamıştır.
 ## Sınırlar
 
 **Hesap**
-- Eğilme sehimi, kritik devir ve eksenel yük hesaplanmaz.
+- Eksenel yük hesaplanmaz.
+- Rijitlik hesabında yataklar rijit alınır. Gerçek yataklar esnektir; bu yüzden
+  gerçek kritik devir hesaplanandan düşük, gerçek sehim daha büyüktür.
+- Kritik devirde jiroskopik etki yoktur ve yalnız ilk üç mod kontrol edilir.
+- Feder yuvası ve göbeklerin rijitliğe etkisi ihmal edilir.
 - Tek düz dişli desteklenir.
 - Kaplinin yalnızca tork ilettiği kabul edilir; ağırlıklar ihmal edilir.
 - Rulmanların eksenel tespiti ve geçme toleransları kontrol edilmez.
@@ -126,10 +149,11 @@ Formüller, girdi alanları, kontroller ve tüm varsayımlar:
 
 A Python tool for sizing two-bearing stepped shafts that carry one spur gear and
 one coupling. It covers static (von Mises) and fatigue (Smith diagram) checks,
-deep groove ball bearing and parallel key selection, and assembly checks. It has a
+deep groove ball bearing and parallel key selection, assembly checks, and optional
+stiffness checks (deflection, slope, first three critical speeds, twist). It has a
 Streamlit interface and a command line, and exports a PDF calculation report and a
-STEP model. The interface and reports are in Turkish. Deflection, critical speed
-and axial loads are not covered. For educational use only: real designs must be
+STEP model. The interface and reports are in Turkish. Bearings are
+treated as rigid, gyroscopic effects are ignored, and axial loads are not covered. For educational use only: real designs must be
 checked by a qualified engineer. Developed with the help of AI (Claude).
 
 ## Hazırlayan ve lisans
