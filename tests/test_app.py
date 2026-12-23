@@ -350,3 +350,43 @@ def test_only_old_leftover_folders_are_removed(monkeypatch, tmp_path):
         os.utime(folder, (0, 0))
     AppTest.from_file(str(APP), default_timeout=90).run()
     assert not old.exists() and new.is_dir() and other.is_dir()
+
+
+# ------------------------------------------------------------------ rijitlik (5. aşama)
+
+def tab_labels(at):
+    return [t.label for t in at.tabs]
+
+
+def test_stiffness_tab_only_with_block(at, downloads):
+    assert tab_labels(at).count("Rijitlik") == 1        # yalnız girdi sekmesi
+    assert len(at.image) == 3
+    at.selectbox(key="example").set_value("tasarim_rijitlik").run()
+    assert not at.exception and not at.error and verdict(at) == ["### GENEL SONUÇ: UYGUN"]
+    assert tab_labels(at).count("Rijitlik") == 2
+    assert yaml.safe_load(downloads["tasarim_rijitlik.yaml"]) == example("tasarim_rijitlik")
+    table = next(d.value for d in at.dataframe if "Kritik devir" in d.value.columns)
+    assert list(table["n_kr [d/dk]"])[:2] == ["29.729", "56.217"]
+    assert any("ortalama 0,0126, en büyük 0,0256 rad/m (Ø22 kademesi)" in w.value for w in at.warning)
+    assert any("50.759 d/dk" in c.value for c in at.caption)
+    assert {m.label: m.value for m in at.metric}["Uyarı sayısı"] == "2"
+    at.selectbox(key="example").set_value("tasarim_cad").run()
+    assert tab_labels(at).count("Rijitlik") == 1
+
+
+def test_stiffness_failure_reaches_overall_and_reasons(at):
+    at.selectbox(key="example").set_value("tasarim_rijitlik").run()
+    widget(at.number_input, "slope_rad").set_value(0.0001)
+    at.run()
+    assert verdict(at) == ["### GENEL SONUÇ: YETERSİZ"]
+    assert any("A yatağında eğim 2,879·10⁻⁴ rad, sınır 0,0001 rad" in m.value for m in at.markdown)
+
+
+def test_switching_stiffness_on_asks_for_masses(at):
+    widget(at.toggle, "stiffness_on").set_value(True)
+    at.run()
+    assert_only_error(at, "Dişli kütlesi boş")
+    widget(at.number_input, "gear_mass_kg").set_value(2.0)
+    widget(at.number_input, "coupling_mass_kg").set_value(1.5)
+    at.run()
+    assert not at.error and analysis(at).stiff.critical[0].speed == pytest.approx(29729, rel=REL)

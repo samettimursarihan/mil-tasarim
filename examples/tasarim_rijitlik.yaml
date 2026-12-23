@@ -1,0 +1,84 @@
+# Mil boyutlandırma girdisi – sehim, eğim, kritik devir ve burulma (5. aşama)
+# tasarim_cad.yaml + stiffness bloğu
+power_kw: 5            # güç [kW]
+speed_rpm: 1000        # devir [d/dk]
+
+bearings:
+  a_mm: 0              # A yatağı konumu [mm]
+  b_mm: 200            # B yatağı konumu [mm]
+
+gear:
+  x_mm: 100
+  pitch_diameter_mm: 100
+  pressure_angle_deg: 20
+
+coupling:
+  x_mm: 260
+
+material:
+  yield_strength_mpa: 295  # Re [MPa] (St 50)
+
+safety_factor: 2       # hedef emniyet katsayısı S
+
+fatigue:
+  material:
+    fatigue_strength_mpa: 240   # σ_eD [MPa]
+    bending_yield_mpa: 410      # σ_eAk [MPa]
+    tensile_strength_mpa: 500   # Rm [MPa]
+    shear_allowable_mpa: 26     # τ_em [MPa]
+  surface: ince talaş
+  steps:                        # kademeler: başlangıç, bitiş, çap [mm]
+    - {start_mm: -10, end_mm: 15,  diameter_mm: 25}
+    - {start_mm: 15,  end_mm: 120, diameter_mm: 30}
+    - {start_mm: 120, end_mm: 185, diameter_mm: 35}
+    - {start_mm: 185, end_mm: 215, diameter_mm: 25}
+    - {start_mm: 215, end_mm: 290, diameter_mm: 22}
+  sections:
+    - {name: Kademe 1, x_mm: 15,  notch: kademe,       beta_k: 1.5}
+    - {name: Feder yuvası, x_mm: 100, notch: feder yuvası, beta_k: 1.6}
+    - {name: Kademe 2, x_mm: 120, notch: kademe,       beta_k: 1.5}
+    - {name: Kademe 3, x_mm: 185, notch: kademe,       beta_k: 1.5}
+    - {name: Kademe 4, x_mm: 215, notch: kademe,       beta_k: 1.5}
+    - {name: Kaplin feder yuvası, x_mm: 260, notch: feder yuvası, beta_k: 1.6}
+
+bearings_design:
+  life_hours: 20000             # hedef ömür Lh [saat]
+  # catalog: rulman_katalogu.yaml  # isteğe bağlı; verilmezse paketteki katalog
+
+keys:                           # yer: gear (dişli) | coupling (kaplin); form: A | B
+  - {name: Dişli federi, location: gear, hub_width_mm: 40, form: A,
+     p_shaft_allow_mpa: 100, p_hub_allow_mpa: 80, tau_allow_mpa: 60}
+  - {name: Kaplin federi, location: coupling, hub_width_mm: 50, form: A,
+     p_shaft_allow_mpa: 100, p_hub_allow_mpa: 80, tau_allow_mpa: 60}
+
+cad:
+  fillets:                      # kademe geçişi x ve yuvarlatma yarıçapı r [mm]
+    - {x_mm: 15,  r_mm: 1.25}
+    - {x_mm: 120, r_mm: 1.5}
+    - {x_mm: 185, r_mm: 1.25}
+    - {x_mm: 215, r_mm: 1.2}
+  chamfer_mm: 1                 # mil uçlarına 45° pah [mm]
+  density_kg_m3: 7850           # yoğunluk [kg/m³]
+  report:                       # PDF raporu bilgileri (isteğe bağlı)
+    project: Dişli mili boyutlandırma
+    author: Samet Timur Sarıhan
+    sources:
+      - "V. Temiz, Makina Elemanları ders slaytları (İTÜ): Miller ve Akslar; Sürekli Mukavemete Göre Hesap; Mil-Göbek Bağlantıları; Rulmanlı Yataklar (b0, b1, βk tabloları, St 50 Smith diyagramı, feder tablosu, ömür formülü)"
+      - "SKF, Deep groove ball bearings kataloğu (d, D, B, C, C0)"
+    assumptions:
+      - "Re = 295 MPa ve Rm = 500 MPa, St 50 için nominal değer olarak alındı"
+      - "Federde p_mil = 100, p_göbek = 80, τ = 60 MPa emniyet değerleri kabuldür"
+      - "βk değerleri tablodan yaklaşık alındı; r/d ≈ 0,05 olduğundan kademelerde gerçek βk daha yüksek olabilir"
+
+stiffness:                      # rijitlik; kütleler zorunlu, diğerleri isteğe bağlı
+  gear_mass_kg: 2.0             # dişli kütlesi [kg]
+  coupling_mass_kg: 1.5         # kaplin kütlesi [kg]
+  e_gpa: 210                    # elastisite modülü [GPa]
+  g_gpa: 81                     # kayma modülü [GPa]
+  # density_kg_m3: 7850         # cad bloğunda yoğunluk varsa o kullanılır
+  limits:
+    deflection_ratio: 0.0005    # sehim sınırı / yataklar arası uzaklık
+    slope_rad: 0.001            # eğim sınırı [rad]
+    twist_rad_per_m: 0.005      # önerilen burulma sınırı [rad/m] (yalnız uyarı)
+    critical_low: 0.85          # yasak n/n_kr bölgesi
+    critical_high: 1.25

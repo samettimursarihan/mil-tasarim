@@ -44,6 +44,20 @@ KEY_FIELDS: dict[str, str] = {
     "p_hub_allow_mpa": "p_göbek",
     "tau_allow_mpa": "τ",
 }
+# alan → (hata mesajındaki ad, varsayılan); kütlelerin varsayılanı yoktur
+STIFFNESS_FIELDS: dict[str, tuple[str, float | None]] = {
+    "gear_mass_kg": ("Dişli kütlesi", None),
+    "coupling_mass_kg": ("Kaplin kütlesi", None),
+    "e_gpa": ("Elastisite modülü E", 210.0),
+    "g_gpa": ("Kayma modülü G", 81.0),
+}
+STIFFNESS_LIMITS: dict[str, tuple[str, float]] = {
+    "deflection_ratio": ("Sehim sınırı oranı", 0.0005),
+    "slope_rad": ("Eğim sınırı", 0.001),
+    "twist_rad_per_m": ("Burulma sınırı", 0.005),
+    "critical_low": ("Kritik bölgenin alt sınırı", 0.85),
+    "critical_high": ("Kritik bölgenin üst sınırı", 1.25),
+}
 KEY_TITLES = {"gear": "Dişli federi", "coupling": "Kaplin federi"}
 
 # Tablolar: sütun → mesajdaki ad
@@ -144,7 +158,7 @@ def _convert(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise _NotRepresentable
     top = _dict(data, {p.split(".")[0] for p, _ in BASE_FIELDS.values()}
-                | {"fatigue", "bearings_design", "keys", "cad"})
+                | {"fatigue", "bearings_design", "keys", "cad", "stiffness"})
     form: dict[str, Any] = {}
     for block in ("bearings", "gear", "coupling", "material"):
         _dict(top.get(block), {p.split(".")[1] for p, _ in BASE_FIELDS.values() if p.startswith(block + ".")})
@@ -201,6 +215,14 @@ def _convert(data: Any) -> dict[str, Any]:
     form["project"], form["author"] = _text(report.get("project")), _text(report.get("author"))
     for field in ("sources", "assumptions"):
         form[field] = "\n".join(_text(v) for v in _list(report.get(field)))
+
+    stiff = _dict(top.get("stiffness"), {*STIFFNESS_FIELDS, "density_kg_m3", "limits"})
+    limits = _dict(stiff.get("limits"), set(STIFFNESS_LIMITS))
+    form["stiffness_on"] = top.get("stiffness") is not None
+    for source, fields in ((stiff, STIFFNESS_FIELDS), (limits, STIFFNESS_LIMITS)):
+        for field, (_, default) in fields.items():
+            form[field] = _number(source.get(field, default))
+    form["stiffness_density"] = _number(stiff.get("density_kg_m3"))
     return form
 
 
@@ -315,6 +337,13 @@ def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
         cad["report"] = report
     if cad:
         data["cad"] = cad
+
+    if form["stiffness_on"]:
+        block = {f: _required(form[f], label) for f, (label, _) in STIFFNESS_FIELDS.items()}
+        if not is_blank(form["stiffness_density"]):
+            block["density_kg_m3"] = _clean(form["stiffness_density"])
+        block["limits"] = {f: _required(form[f], label) for f, (label, _) in STIFFNESS_LIMITS.items()}
+        data["stiffness"] = block
     return data
 
 

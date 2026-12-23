@@ -26,6 +26,7 @@ from .models import (
     NotchSection,
     ShaftInput,
     ShaftStep,
+    StiffnessInput,
 )
 
 POSITION_TOL_MM = 1e-9
@@ -45,7 +46,7 @@ class InputError(ValueError):
     """Kullanıcıya gösterilecek Türkçe girdi hatası."""
 
 
-OPTIONAL_TOP_LEVEL = {"fatigue", "bearings_design", "keys", "cad"}
+OPTIONAL_TOP_LEVEL = {"fatigue", "bearings_design", "keys", "cad", "stiffness"}
 DEFAULT_CATALOG = Path(__file__).resolve().parent / "data" / "bearing_catalog.yaml"
 
 FATIGUE_SCHEMA: dict[str, Any] = {
@@ -153,6 +154,13 @@ def parse_input(data: Any, base_dir: str | Path | None = None) -> ShaftInput:
     if data.get("keys") is not None:
         keys = _parse_keys(data["keys"])
     cad = _parse_cad(data["cad"], fatigue) if data.get("cad") is not None else None
+    stiffness = None
+    if data.get("stiffness") is not None:
+        if fatigue is None:
+            raise InputError("Rijitlik hesabı ('stiffness') için 'fatigue.steps' (kademeler) gerekli. "
+                             "'fatigue' bloğunu ekleyin.")
+        cad_density = cad.density if cad is not None and data["cad"].get("density_kg_m3") is not None else None
+        stiffness = _parse_stiffness(data["stiffness"], cad_density)
 
     mm = 1e-3
     return ShaftInput(
@@ -168,7 +176,57 @@ def parse_input(data: Any, base_dir: str | Path | None = None) -> ShaftInput:
         bearing_design=bearing_design,
         keys=keys,
         cad=cad,
+        stiffness=stiffness,
     )
+
+
+# alan → (StiffnessInput alanı, SI çarpanı, mesajdaki ad)
+STIFFNESS_FIELDS: dict[str, tuple[str, float, str]] = {
+    "gear_mass_kg": ("gear_mass", 1.0, "Dişli kütlesi"),
+    "coupling_mass_kg": ("coupling_mass", 1.0, "Kaplin kütlesi"),
+    "e_gpa": ("e_modulus", 1e9, "Elastisite modülü E"),
+    "g_gpa": ("g_modulus", 1e9, "Kayma modülü G"),
+    "density_kg_m3": ("density", 1.0, "Yoğunluk"),
+}
+STIFFNESS_LIMITS: dict[str, tuple[str, str]] = {
+    "deflection_ratio": ("deflection_ratio", "Sehim sınırı oranı"),
+    "slope_rad": ("slope_limit", "Eğim sınırı"),
+    "twist_rad_per_m": ("twist_limit", "Burulma sınırı"),
+    "critical_low": ("critical_low", "Kritik bölgenin alt sınırı"),
+    "critical_high": ("critical_high", "Kritik bölgenin üst sınırı"),
+}
+MASS_FIELDS = ("gear_mass_kg", "coupling_mass_kg")
+
+
+def _parse_stiffness(data: Any, cad_density: float | None) -> StiffnessInput:
+    _check_item(data, set(MASS_FIELDS), set(STIFFNESS_FIELDS) - set(MASS_FIELDS) | {"limits"}, "stiffness")
+    values: dict[str, Any] = {}
+
+    def read(value: Any, path: str, label: str, zero_ok: bool = False) -> float:
+        number = _as_number(value, path)
+        if number < 0 or (number == 0 and not zero_ok):
+            rule = "negatif olamaz" if zero_ok else "sıfırdan büyük olmalı"
+            raise InputError(f"{label} ('{path}') {rule} (girilen: {number:g}).")
+        return number
+
+    for key, (field, factor, label) in STIFFNESS_FIELDS.items():
+        if key in data:
+            values[field] = read(data[key], f"stiffness.{key}", label, key in MASS_FIELDS) * factor
+    if "density" in values:
+        values["density_source"] = "stiffness bloğundan"
+    if cad_density is not None:
+        values["density"], values["density_source"] = cad_density, "cad bloğundan"
+
+    limits = data.get("limits") or {}
+    _check_item(limits, set(), set(STIFFNESS_LIMITS), "stiffness.limits")
+    for key, (field, label) in STIFFNESS_LIMITS.items():
+        if key in limits:
+            values[field] = read(limits[key], f"stiffness.limits.{key}", label)
+    result = StiffnessInput(**values)
+    if not result.critical_low < 1 < result.critical_high:
+        raise InputError("Kritik bölge 1'i içermeli: 'stiffness.limits.critical_low' < 1 < 'critical_high' "
+                         f"(girilen: {result.critical_low:g}–{result.critical_high:g}).")
+    return result
 
 
 def _text_list(value: Any, path: str) -> tuple[str, ...]:

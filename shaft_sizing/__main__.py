@@ -14,6 +14,7 @@ from .input_loader import InputError, load_input
 from .pipeline import Analysis, check_reportlab, create_plots, write_pdf
 from .report import print_report
 from .selection_report import print_selection_report
+from .stiffness_report import print_stiffness_report
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -49,15 +50,17 @@ def _run(args: argparse.Namespace) -> int:
     print_report(inp, a.res)
     model = None
     if a.fres is not None:
-        sres = a.sres       # hata varsa 2. aşama raporundan önce bildir
-        print_fatigue_report(inp, a.fres, final=sres is None)
+        sres, stiff = a.sres, a.stiff       # hata varsa 2. aşama raporundan önce bildir
+        print_fatigue_report(inp, a.fres, final=sres is None and stiff is None)
         if sres is not None:
-            print_selection_report(inp, sres)
+            print_selection_report(inp, sres, final=stiff is None)
         cad = a.cad
         if args.step:
             model = create_step_model(inp, sres, out_dir / f"{stem}_mil.step")
         if (cad is not None and cad.fillets) or model is not None:
             print_cad_report(cad, model)
+        if stiff is not None:
+            print_stiffness_report(inp, stiff, a.overall)
 
     images = create_plots(a, out_dir, stem)
     if a.fres is not None:

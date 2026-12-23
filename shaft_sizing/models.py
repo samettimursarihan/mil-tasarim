@@ -99,6 +99,21 @@ class CadInput:
 
 
 @dataclass(frozen=True)
+class StiffnessInput:
+    gear_mass: float                 # dişli kütlesi [kg]
+    coupling_mass: float             # kaplin kütlesi [kg]
+    e_modulus: float = 210e9         # [Pa]
+    g_modulus: float = 81e9          # [Pa]
+    density: float = 7850.0          # [kg/m³]
+    density_source: str = "varsayılan"   # raporda yazılır
+    deflection_ratio: float = 0.0005 # sehim sınırı / yataklar arası uzaklık
+    slope_limit: float = 0.001       # [rad]
+    twist_limit: float = 0.005       # [rad/m], yalnız uyarı
+    critical_low: float = 0.85       # yasak n/n_kr bölgesi
+    critical_high: float = 1.25
+
+
+@dataclass(frozen=True)
 class ShaftInput:
     power: float             # [W]
     omega: float             # açısal hız [rad/s]
@@ -112,6 +127,7 @@ class ShaftInput:
     bearing_design: BearingDesignInput | None = None   # 3. aşama (isteğe bağlı)
     keys: tuple[KeyInput, ...] = ()                    # 3. aşama (isteğe bağlı)
     cad: CadInput | None = None                        # 4. aşama (isteğe bağlı)
+    stiffness: StiffnessInput | None = None            # 5. aşama (isteğe bağlı)
 
 
 @dataclass(frozen=True)

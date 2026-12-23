@@ -136,7 +136,8 @@ def check_cad(steps: tuple[ShaftStep, ...], cad: CadInput, sres: SelectionResult
 
 
 def collect_notices(fres: FatigueResult | None, sres: SelectionResult | None,
-                    cad: CadCheckResult | None, model_warnings: tuple[str, ...] = ()) -> list[Notice]:
+                    cad: CadCheckResult | None, model_warnings: tuple[str, ...] = (),
+                    stiffness_notices: tuple[Notice, ...] = ()) -> list[Notice]:
     """Tüm aşamaların uyarı ve notları, tekrarsız."""
     texts: list[str] = []
     if fres is not None:
@@ -144,7 +145,7 @@ def collect_notices(fres: FatigueResult | None, sres: SelectionResult | None,
         # 3. aşamanın kapsam listesi 2. aşamanınkini de içerir
         texts += sres.coverage_warnings if sres is not None else fres.coverage_warnings
     texts += model_warnings
-    notices = [Notice(KIND_WARNING, t) for t in texts]
+    notices = [Notice(KIND_WARNING, t) for t in texts] + list(stiffness_notices)
     if cad is not None:
         notices += cad.notices
     return list(dict.fromkeys(notices))

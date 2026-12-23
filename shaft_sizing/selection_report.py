@@ -15,6 +15,7 @@ from .keys import LOCATION_NAMES, KeyResult
 from .models import ShaftInput
 from .report import fmt
 from .selection import SelectionResult
+from .stiffness import StiffnessResult
 
 MM = 1e3
 MPA = 1e-6
@@ -112,8 +113,9 @@ def _print_key(out, k: KeyResult) -> None:
 
 
 def print_selection_report(inp: ShaftInput, sres: SelectionResult, out: Callable[[str], None] = print,
-                           details_only: bool = False) -> None:
-    """details_only=True: parça listesi, uyarılar ve sonuç yazılmaz (PDF bunları ayrıca gösterir)."""
+                           details_only: bool = False, final: bool = True) -> None:
+    """details_only=True: parça listesi, uyarılar ve sonuç yazılmaz (PDF bunları ayrıca gösterir).
+    final=False: genel sonucu 5. aşama yazacağı için burada '3. AŞAMA SONUCU' yazılır."""
     speed_rpm = inp.omega * 60.0 / (2.0 * math.pi)
     out("")
     out("=" * 64)
@@ -165,7 +167,8 @@ def print_selection_report(inp: ShaftInput, sres: SelectionResult, out: Callable
             out(f"!!  • {w}")
         out("!" * 64)
     out("")
-    out(f"GENEL SONUÇ (TÜM AŞAMALAR): {sres.overall_status}")
+    label = "GENEL SONUÇ (TÜM AŞAMALAR)" if final else "3. AŞAMA SONUCU"
+    out(f"{label}: {sres.overall_status}")
 
 
 def print_parts_list(sres: SelectionResult, out: Callable[[str], None] = print) -> None:
@@ -222,7 +225,8 @@ def part_rows(sres: SelectionResult) -> list[list[str]]:
     return rows
 
 
-def failure_reasons(fres: FatigueResult | None, sres: SelectionResult | None) -> list[str]:
+def failure_reasons(fres: FatigueResult | None, sres: SelectionResult | None,
+                    stiff: StiffnessResult | None = None) -> list[str]:
     """Genel sonucu YETERSİZ yapan nedenler (PDF ve arayüz)."""
     reasons = []
     if fres is not None:
@@ -235,4 +239,6 @@ def failure_reasons(fres: FatigueResult | None, sres: SelectionResult | None) ->
         reasons += [f"{k.spec.name}: {'; '.join(k.reasons)}" for k in sres.keys if k.status == STATUS_FAIL]
         reasons += [f"{m.label}: monte edilemez" for m in sres.mounting if m.status == STATUS_FAIL]
         reasons += [f"{a.label} ile {b.label} çakışıyor" for a, b in sres.collisions]
+    if stiff is not None:
+        reasons += stiff.reasons
     return reasons

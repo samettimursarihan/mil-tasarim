@@ -47,6 +47,15 @@ from .models import ShaftInput, ShaftResult
 from .report import STAGE1_COLUMNS, fmt, print_report, stage1_row
 from .selection import SelectionResult
 from .selection_report import PART_COLUMNS, failure_reasons, fmt_int, part_rows, print_selection_report
+from .stiffness import StiffnessResult, tr_g
+from .stiffness_report import (
+    CRITICAL_COLUMNS,
+    NO_CHECK,
+    STIFFNESS_COLUMNS,
+    critical_rows,
+    print_stiffness_report,
+    stiffness_rows,
+)
 
 MM, MPA = 1e3, 1e-6
 FONT, BOLD, MONO = "DejaVuSans", "DejaVuSans-Bold", "DejaVuSansMono"
@@ -92,6 +101,15 @@ STAGE4_ASSUMPTIONS = (
     "Yuvarlatma uyarısı, yuvarlatma bölgesiyle (omuzdan küçük çap tarafına r kadar) kesişen rulman ve "
     "göbekler için verilir. Omuza tam değmeyen elemanda da r'den büyük pah istenir; bu güvenli taraftadır.",
 )
+STAGE5_ASSUMPTIONS = (
+    "Rijitlik hesabı Euler-Bernoulli kiriş modelidir; kayma şekil değişimi ve kesitlerin dönme eylemsizliği yoktur.",
+    "Yataklar rijit basit mesnettir. Gerçek rulman ve yatak yuvaları esnektir; bu yüzden gerçek kritik "
+    "devir hesaplanandan düşük, gerçek sehim daha büyük olur.",
+    "Feder yuvalarının rijitliği azaltması ve göbeklerin rijitliğe katkısı ihmal edilir.",
+    "Dişli ve kaplin noktasal kütledir; jiroskopik etki ve dönme eylemsizliği hesaba katılmaz.",
+    "Sehim yalnızca dişli kuvvetinden hesaplanır; ağırlıkların sehmi katılmaz. Yalnız ilk üç kritik devir kontrol edilir.",
+    "Burulma sınırı öneridir; aşılması yalnızca uyarı verir.",
+)
 
 
 @dataclass(frozen=True)
@@ -104,12 +122,8 @@ class ReportData:
     model: ModelResult | None = None
     notices: tuple[Notice, ...] = ()
     images: tuple[tuple[str, Path], ...] = ()   # (başlık, dosya)
-
-    @property
-    def overall(self) -> str | None:
-        if self.sres is not None:
-            return self.sres.overall_status
-        return self.fres.overall_status if self.fres is not None else None
+    stiff: StiffnessResult | None = None
+    overall: str | None = None                  # genel sonuç; yalnızca 1. aşama varsa None
 
 
 def _register_fonts() -> None:
@@ -165,7 +179,7 @@ class _NumberedCanvas(Canvas):
 def _status_color(status: str):
     if status.startswith(STATUS_FAIL):
         return RED
-    return AMBER if "eksik" in status else GREEN
+    return AMBER if "eksik" in status or status == "UYARI" else GREEN
 
 
 def _status(status: str) -> str:
@@ -188,6 +202,10 @@ def _table(header: list[str], rows: list[list[str]], widths: list[float], markup
         ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
     ]))
     return table
+
+
+def _status_or_dash(status: str) -> str:
+    return NO_CHECK if status == NO_CHECK else _status(status)
 
 
 def _bullets(items) -> list:
@@ -248,6 +266,14 @@ def _inputs(d: ReportData) -> list:
     if inp.cad is not None:
         rows += [["Uç pahı", f"{num_mm(inp.cad.chamfer)} mm × 45°" if inp.cad.chamfer else "yok"],
                  ["Yoğunluk ρ", f"{fmt(inp.cad.density, 0)} kg/m³"]]
+    if inp.stiffness is not None:
+        st = inp.stiffness
+        rows += [["E / G", f"{tr_g(st.e_modulus / 1e9)} / {tr_g(st.g_modulus / 1e9)} GPa"],
+                 ["Dişli / kaplin kütlesi", f"{tr_g(st.gear_mass)} / {tr_g(st.coupling_mass)} kg"],
+                 ["Rijitlikte yoğunluk", f"{tr_g(st.density)} kg/m³ ({st.density_source})"],
+                 ["Sehim / eğim sınırı", f"{tr_g(st.deflection_ratio)}·l / {tr_g(st.slope_limit)} rad"],
+                 ["Yasak n/n_kr bölgesi", f"{tr_g(st.critical_low)}–{tr_g(st.critical_high)}"],
+                 ["Önerilen burulma sınırı", f"{tr_g(st.twist_limit)} rad/m"]]
     flow: list = [Paragraph("A. Girdiler", H1), _table(["Büyüklük", "Değer"], rows, [1, 2])]
     if fat is not None:
         flow += [Paragraph("Kademeler", H2), _table(
@@ -323,6 +349,8 @@ def _calculations(d: ReportData) -> list:
         stages.append(lambda out: print_selection_report(d.inp, d.sres, out, details_only=True))
     if d.model is not None or (d.cad is not None and d.cad.fillets):
         stages.append(lambda out: print_cad_report(d.cad, d.model, out, details_only=True))
+    if d.stiff is not None:
+        stages.append(lambda out: print_stiffness_report(d.inp, d.stiff, d.overall, out, details_only=True))
     for stage in stages:
         lines: list[str] = []
         stage(lines.append)
@@ -336,7 +364,7 @@ def _summary(d: ReportData) -> list:
         flow.append(Paragraph("Uygunluk kontrolü yapılmadı (yalnızca 1. aşama).", BODY))
     else:
         flow.append(Paragraph(f"Genel sonuç: {_status(d.overall)}", _style("overall", 12, spaceAfter=6)))
-    reasons = failure_reasons(d.fres, d.sres)
+    reasons = failure_reasons(d.fres, d.sres, d.stiff)
     if reasons:
         flow += [Paragraph("YETERSİZ gerekçeleri", H2), *_bullets(reasons)]
     flow.append(Paragraph(f"Uyarılar ve notlar ({len(d.notices)})", H2))
@@ -353,6 +381,14 @@ def _summary(d: ReportData) -> list:
             list(SECTION_COLUMNS),
             rows, [1.35, 2.3, .8, .95, 1.15, 1.15, 1.3, 1.1, 1.8, 1.35, 1.15, 1.9], markup=(11,)),
             Paragraph(f"b1 = {fmt(d.fres.b1.value, 3)}; ön çap = {fmt(d.fres.pre_diameter * MM)} mm", SMALL)]
+    if d.stiff is not None:
+        flow += [Paragraph("Rijitlik (sehimde artı: yük yönü)", H2), _table(
+            list(STIFFNESS_COLUMNS), [r[:-1] + [_status_or_dash(r[-1])] for r in stiffness_rows(d.stiff)],
+            [3, 1.9, 2.4, 1.4, 1.3], markup=(4,)),
+            Paragraph(f"Burulma sınırını sağlayan düz mil çapı: {fmt(d.stiff.twist_diameter * MM)} mm", SMALL),
+            Paragraph(f"Kritik devirler (n = {fmt(d.stiff.speed, 1)} d/dk)", H2), _table(
+            list(CRITICAL_COLUMNS), [r[:-1] + [_status(r[-1])] for r in critical_rows(d.stiff)],
+            [1, 1.2, 1, 1.2, 1.2], markup=(4,))]
     if d.model is not None:
         flow += [Paragraph("Mil modeli", H2), _table(
             ["Hacim [mm³]", "Yoğunluk [kg/m³]", "Kütle [kg]", "STEP dosyası"],
@@ -395,6 +431,8 @@ def _assumptions_and_sources(d: ReportData) -> list:
         items += STAGE3_ASSUMPTIONS
     if d.cad is not None or d.model is not None:
         items += STAGE4_ASSUMPTIONS
+    if d.stiff is not None:
+        items += STAGE5_ASSUMPTIONS
     cad = d.inp.cad
     flow: list = [PageBreak(), Paragraph("F. Varsayımlar", H1), Paragraph("Yöntem varsayımları", H2),
                   *_bullets(items)]

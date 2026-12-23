@@ -15,6 +15,8 @@ from .fatigue_plotting import plot_profile, plot_smith
 from .models import ShaftInput, ShaftResult
 from .plotting import plot_diagrams
 from .selection import SelectionResult, analyze_selection
+from .stiffness import StiffnessResult, analyze_stiffness, combine_overall
+from .stiffness_plotting import plot_deflection
 
 # pyplot tek bir genel durum kullanır; arayüzde iki oturum aynı anda çizim yapmamalı.
 _PLOT_LOCK = threading.Lock()
@@ -45,20 +47,26 @@ class Analysis:
             return None
         return check_cad(self.inp.fatigue.steps, self.inp.cad, self.sres)
 
+    @cached_property
+    def stiff(self) -> StiffnessResult | None:
+        return analyze_stiffness(self.inp, self.res) if self.inp.stiffness is not None else None
+
     @property
     def overall(self) -> str | None:
         """Genel sonuç; yalnızca 1. aşama varsa None."""
-        if self.sres is not None:
-            return self.sres.overall_status
-        return self.fres.overall_status if self.fres is not None else None
+        if self.fres is None:
+            return None
+        base = self.sres.overall_status if self.sres is not None else self.fres.overall_status
+        return combine_overall(base, self.stiff)
 
     def run(self) -> Analysis:
         """Tüm aşamaları hemen hesaplar; hatalar burada ortaya çıkar."""
-        _ = self.res, self.fres, self.sres, self.cad
+        _ = self.res, self.fres, self.sres, self.cad, self.stiff
         return self
 
     def notices(self, model: ModelResult | None = None) -> list[Notice]:
-        return collect_notices(self.fres, self.sres, self.cad, model.warnings if model is not None else ())
+        return collect_notices(self.fres, self.sres, self.cad, model.warnings if model is not None else (),
+                               self.stiff.notices if self.stiff is not None else ())
 
     def lowest_fatigue(self) -> SectionResult | None:
         """S_yorulma değeri en küçük kesit; eğilme olan kesit yoksa None."""
@@ -77,8 +85,11 @@ def create_plots(a: Analysis, out_dir: str | Path, stem: str) -> list[tuple[str,
                    plot_diagrams(a.inp, a.res, out / f"{stem}_diyagramlar.png"))]
         if a.fres is not None:
             images.append(("Kademeli mil profili",
-                           plot_profile(a.inp, a.fres, out / f"{stem}_profil.png", selection=a.sres)))
+                           plot_profile(a.inp, a.fres, out / f"{stem}_profil.png", selection=a.sres, overall=a.overall)))
             images.append(("Eğilme Smith diyagramı", plot_smith(a.inp, a.fres, out / f"{stem}_smith.png")))
+        if a.stiff is not None:
+            images.append(("Şekil değişimi, sehim ve eğim eğrileri",
+                           plot_deflection(a.inp, a.stiff, out / f"{stem}_sehim.png")))
     return images
 
 
@@ -96,4 +107,4 @@ def write_pdf(a: Analysis, images: list[tuple[str, Path]], path: str | Path,
     check_reportlab()
     from .pdf_report import ReportData, create_pdf
     return create_pdf(ReportData(a.inp, a.res, a.fres, a.sres, a.cad, model, tuple(a.notices(model)),
-                                 tuple(images)), path)
+                                 tuple(images), a.stiff, a.overall), path)

@@ -65,21 +65,23 @@ def _fit_labels_vertically(fig, ax, pad: float = 3.0) -> None:
             fig.set_size_inches(w, h * 1.2)
 
 
-def plot_profile(inp: ShaftInput, fres: FatigueResult, path: str | Path, selection=None) -> Path:
+def plot_profile(inp: ShaftInput, fres: FatigueResult, path: str | Path, selection=None,
+                 overall: str | None = None) -> Path:
     """Kademeli mil profilini PNG olarak kaydeder."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fig, _ = build_profile_figure(inp, fres, selection)
+    fig, _ = build_profile_figure(inp, fres, selection, overall)
     fig.savefig(path, dpi=150, facecolor="white", bbox_inches="tight", pad_inches=0.1)
     plt.close(fig)
     return path
 
 
-def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None):
+def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None, overall: str | None = None):
     """Kademeli mil profili; elemanlar ve kritik kesitler işaretli.
 
     selection (3. aşama sonucu) verilirse rulmanlar gerçek D×B, federler gerçek L×h ve
-    göbekler gerçek genişlikleriyle çizilir.
+    göbekler gerçek genişlikleriyle çizilir. overall: başlıktaki genel sonuç; verilmezse
+    selection ya da fres sonucu yazılır.
     """
     fat = inp.fatigue
     assert fat is not None
@@ -157,7 +159,8 @@ def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None):
     ax.set_ylabel("y [mm]")
     ax.grid(True, color=GRID, lw=0.6, zorder=0)
     _style(ax)
-    overall = selection.overall_status if selection is not None else fres.overall_status
+    if overall is None:
+        overall = selection.overall_status if selection is not None else fres.overall_status
     title = "Kademeli mil profili, rulmanlar ve federler" if selection is not None else \
         "Kademeli mil profili ve kritik kesitler"
     ax.set_title(f"{title}  ·  genel sonuç: {overall}", loc="left", fontsize=11, color=TEXT)

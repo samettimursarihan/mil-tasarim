@@ -28,6 +28,14 @@ from shaft_sizing.input_loader import InputError, parse_input
 from shaft_sizing.pipeline import Analysis, create_plots, write_pdf
 from shaft_sizing.report import STAGE1_COLUMNS, fmt, print_report, side_label, stage1_row
 from shaft_sizing.selection_report import PART_COLUMNS, failure_reasons, part_rows, print_selection_report
+from shaft_sizing.stiffness import tr_int
+from shaft_sizing.stiffness_report import (
+    CRITICAL_COLUMNS,
+    STIFFNESS_COLUMNS,
+    critical_rows,
+    print_stiffness_report,
+    stiffness_rows,
+)
 
 EXAMPLES = Path(__file__).resolve().parent / "examples"
 DEFAULT_EXAMPLE = "tasarim_cad"
@@ -37,14 +45,14 @@ LEFTOVER_AGE_S = 2 * 24 * 3600
 CATALOG_WARNING = ("Tasarım dosyasındaki rulman kataloğu yolu ('bearings_design.catalog') kullanılmadı. Arayüz, dosyada "
                    "yazan yolları açmaz; hesap paketteki katalogla yapıldı.")
 
-# Streamlit'in yükleme kutusundaki İngilizce yazıları Türkçeleştirir ve altı sekmeyi panele sığdırır.
+# Streamlit'in yükleme kutusundaki İngilizce yazıları Türkçeleştirir ve yedi sekmeyi panele sığdırır.
 CSS = """<style>
 [data-testid="stFileUploaderDropzone"] button p {font-size: 0;}
 [data-testid="stFileUploaderDropzone"] button p::after {content: "Dosya seç"; font-size: .875rem;}
 [data-testid="stFileUploaderDropzoneInstructions"] span {font-size: 0;}
 [data-testid="stFileUploaderDropzoneInstructions"] span::after {content: "ya da buraya sürükleyin"; font-size: .875rem;}
-[data-testid="stSidebar"] [role="tablist"] {gap: .5rem;}
-[data-testid="stSidebar"] [role="tab"] p {font-size: .74rem;}
+[data-testid="stSidebar"] [role="tablist"] {gap: .4rem;}
+[data-testid="stSidebar"] [role="tab"] p {font-size: .7rem;}
 </style>"""
 
 
@@ -152,7 +160,7 @@ def number_columns(columns: dict[str, str]) -> dict[str, Any]:
 def render_form() -> dict[str, Any]:
     f = Form(STATE.form, STATE.rev)
     tabs = st.tabs(["Yük ve konumlar", "Malzeme ve yüzey", "Kademeler", "Kritik kesitler", "Rulman ve feder",
-                    "Yuvarlatma ve rapor"])
+                    "Yuvarlatma ve rapor", "Rijitlik"])
 
     with tabs[0]:
         a, b = st.columns(2)
@@ -214,6 +222,23 @@ def render_form() -> dict[str, Any]:
         f.number(b, "density_kg_m3", "Yoğunluk [kg/m³]", 10.0, not on_g)
         f.area(st, "sources", "Kaynaklar (her satır bir madde)")
         f.area(st, "assumptions", "Kullanıcı kabulleri (her satır bir madde)")
+
+    with tabs[6]:
+        on_s = f.toggle(st, "stiffness_on", "Sehim, eğim, kritik devir ve burulma hesabı")
+        a, b = st.columns(2)
+        f.number(a, "gear_mass_kg", "Dişli kütlesi [kg]", 0.5, not on_s)
+        f.number(b, "coupling_mass_kg", "Kaplin kütlesi [kg]", 0.5, not on_s)
+        f.number(a, "e_gpa", "Elastisite modülü E [GPa]", 5.0, not on_s)
+        f.number(b, "g_gpa", "Kayma modülü G [GPa]", 1.0, not on_s)
+        f.number(a, "stiffness_density", "Yoğunluk [kg/m³]", 10.0, not on_s or on_g)
+        b.caption("Yuvarlatma ve pah açıksa oradaki yoğunluk kullanılır. İkisi de boşsa 7850 alınır.")
+        st.caption("Sınırlar")
+        a, b = st.columns(2)
+        f.number(a, "deflection_ratio", "Sehim sınırı / yataklar arası uzaklık", 0.0001, not on_s)
+        f.number(b, "slope_rad", "Eğim sınırı [rad]", 0.0001, not on_s)
+        f.number(a, "critical_low", "Yasak n/n_kr bölgesi, alt", 0.05, not on_s)
+        f.number(b, "critical_high", "Yasak n/n_kr bölgesi, üst", 0.05, not on_s)
+        f.number(a, "twist_rad_per_m", "Önerilen burulma sınırı [rad/m]", 0.001, not on_s)
     return f.values
 
 
@@ -346,12 +371,34 @@ def report_text(print_function, *args, **kwargs) -> str:
     return "\n".join(lines).strip("\n")
 
 
+def render_stiffness(a: Analysis, images: list[tuple[str, Path]]) -> None:
+    r = a.stiff
+    text = f"**Rijitlik sonucu: {r.status}**"
+    (st.error if r.status == STATUS_FAIL else st.success)(
+        "\n".join([text, "", *(f"- {reason}" for reason in r.reasons)]) if r.reasons else text)
+    if not r.twist_ok:
+        st.warning(r.twist_text)
+    st.markdown("**Sehim, eğim ve burulma** (sehimde artı: yük yönü)")
+    st.dataframe(pd.DataFrame(stiffness_rows(r), columns=list(STIFFNESS_COLUMNS)), hide_index=True)
+    st.caption(f"Burulma sınırını sağlayan düz mil çapı: {fmt(r.twist_diameter * 1e3)} mm")
+    st.markdown(f"**Kritik devirler** (n = {fmt(r.speed, 1)} d/dk)")
+    st.dataframe(pd.DataFrame(critical_rows(r), columns=list(CRITICAL_COLUMNS)), hide_index=True)
+    if r.hand_speed is not None:
+        st.caption(f"El kontrolü, yalnız dişli kütlesiyle: n = {tr_int(r.hand_speed)} d/dk (karara katılmaz)")
+    caption, path = next(i for i in images if i[1].name.endswith("_sehim.png"))
+    st.image(path.read_bytes(), caption=caption, width="stretch", alt=caption)
+
+
 def render_tabs(result: dict[str, Any], model) -> None:
     a: Analysis = result["analysis"]
-    summary, charts, steps, parts, notes = st.tabs(["Özet", "Grafikler", "Hesap adımları", "Parça listesi", "Uyarılar"])
+    names = ["Özet", "Grafikler", "Hesap adımları", "Parça listesi", "Uyarılar"]
+    if a.stiff is not None:
+        names.insert(4, "Rijitlik")
+    tabs = dict(zip(names, st.tabs(names)))
+    summary, charts, steps, parts, notes = (tabs[n] for n in names if n != "Rijitlik")
 
     with summary:
-        reasons = failure_reasons(a.fres, a.sres)
+        reasons = failure_reasons(a.fres, a.sres, a.stiff)
         if reasons:
             st.markdown("**YETERSİZ gerekçeleri**\n" + "\n".join(f"- {r}" for r in reasons))
         st.markdown("**1. aşama**")
@@ -376,6 +423,10 @@ def render_tabs(result: dict[str, Any], model) -> None:
         if (a.cad is not None and a.cad.fillets) or model is not None:
             with st.expander("4. aşama: mil geometrisi"):
                 st.code(report_text(print_cad_report, a.cad, model, details_only=True), language=None)
+        if a.stiff is not None:
+            with st.expander("5. aşama: rijitlik"):
+                st.code(report_text(print_stiffness_report, a.inp, a.stiff, a.overall, details_only=True),
+                        language=None)
 
     with parts:
         rows = part_rows(a.sres) if a.sres is not None else []
@@ -383,6 +434,10 @@ def render_tabs(result: dict[str, Any], model) -> None:
             st.dataframe(pd.DataFrame(rows, columns=list(PART_COLUMNS)), hide_index=True)
         else:
             st.info("Parça listesi için rulman ya da feder seçimini açın.")
+
+    if a.stiff is not None:
+        with tabs["Rijitlik"]:
+            render_stiffness(a, result["images"])
 
     with notes:
         notices = a.notices(model)
