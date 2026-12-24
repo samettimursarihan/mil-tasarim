@@ -127,6 +127,8 @@ STAGE3_ASSUMPTIONS = (
 )
 ROLLER_ASSUMPTION = ("NU tipi rulman eksenel kuvvet taşımaz; mil uzayınca içinde kayar. Bu yüzden iki bileziği de eksenel "
                      "yönde tutulmalıdır.")
+SHOULDER_ASSUMPTION = ("Omuz kontrolü yalnız kademe çaplarına bakar; omuz yüksekliği, segman ve somun "
+                       "hesaplanmaz.")
 STAGE4_ASSUMPTIONS = (
     "STEP modeli yalnızca mili içerir; toleranslar ve yüzey işaretleri modelde yoktur.",
     "Yuvarlatma uyarısı, yuvarlatma bölgesiyle (omuzdan küçük çap tarafına r kadar) kesişen rulman ve "
@@ -195,7 +197,8 @@ def _bearing_assumptions(d: ReportData) -> list[str]:
     axial = any(b.has_axial for b in d.sres.bearings)
     first = "Eksenel yükü yalnızca sabit yatağın rulmanı taşır; ömür L10'dur, düzeltme katsayısı kullanılmaz. X, Y ve e " \
             "normal boşluklu sabit bilyalı rulman içindir." if axial else STAGE3_ASSUMPTIONS[0]
-    return [first, "Rulman ömrü sürekli en büyük eşdeğer yükle hesaplanır.", *STAGE3_ASSUMPTIONS[1:]]
+    fixing = SHOULDER_ASSUMPTION if d.sres.supports else STAGE3_ASSUMPTIONS[1]
+    return [first, "Rulman ömrü sürekli en büyük eşdeğer yükle hesaplanır.", fixing, *STAGE3_ASSUMPTIONS[2:]]
 
 
 def _stage5_assumptions(d: ReportData) -> list[str]:

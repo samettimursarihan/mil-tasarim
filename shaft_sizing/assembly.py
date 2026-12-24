@@ -1,8 +1,8 @@
-"""Kademeli mil geometrisi: oturma kademesi, sığma, montaj yönü ve çakışma. SI birimleri."""
+"""Kademeli mil geometrisi: oturma kademesi, sığma, montaj yönü, çakışma ve omuzlar. SI birimleri."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .models import ShaftStep
 
@@ -75,6 +75,51 @@ def side_text(left: bool, right: bool) -> str | None:
     if right:
         return SIDE_RIGHT
     return None
+
+
+def next_diameter(steps: tuple[ShaftStep, ...], seat_index: int, side: int) -> tuple[float, float | None]:
+    """Oturma kademesinin solunda (side = −1) ya da sağında (+1) çapın değiştiği yer ve oradaki çap.
+
+    O yanda başka çap yoksa (mil ucunun konumu, None).
+    """
+    ordered = sorted_steps(steps)
+    seat = edge = ordered[seat_index]
+    for step in ordered[seat_index + 1:] if side > 0 else reversed(ordered[:seat_index]):
+        if abs(step.diameter - seat.diameter) > GEOM_TOL:
+            return (edge.end if side > 0 else edge.start), step.diameter
+        edge = step
+    return (edge.end if side > 0 else edge.start), None
+
+
+@dataclass(frozen=True)
+class AxialSupport:
+    """Bir elemanın ya da sabit yatağın, eksenel kuvvetin bir yönünde dayandığı yüz."""
+    label: str                   # '1. dişli' | 'A yatağı'
+    owner: str                   # '1. dişlinin' | 'A yatağının'
+    force: float                 # bu yöndeki en büyük kuvvet [N]
+    ratio: float                 # hangi yük durumu
+    direction: int               # kuvvetin yönü: +1 sağa, −1 sola
+    side: int                    # dayandığı yüz: +1 sağ, −1 sol
+    seat_diameter: float
+    boundary: float              # o yanda çapın değiştiği yer ya da mil ucu [m]
+    neighbour: float | None      # o yandaki ilk farklı çap; None: mil ucu
+    gap: float | None            # omuz ile yüz arası [m]; omuz yoksa ya da genişlik bilinmiyorsa None
+
+    @property
+    def has_shoulder(self) -> bool:
+        return self.neighbour is not None and self.neighbour > self.seat_diameter
+
+
+def axial_support(steps: tuple[ShaftStep, ...], x: float, label: str, owner: str, force: float, ratio: float,
+                  direction: int, side: int, width: float | None) -> AxialSupport:
+    """x: elemanın konumu, width: göbek ya da rulman genişliği (bilinmiyorsa None)."""
+    index = seat_step_index(steps, x, label)
+    boundary, neighbour = next_diameter(steps, index, side)
+    support = AxialSupport(label, owner, force, ratio, direction, side, sorted_steps(steps)[index].diameter,
+                           boundary, neighbour, None)
+    if width is None or not support.has_shoulder:
+        return support
+    return replace(support, gap=max(0.0, round(side * (boundary - x) - width / 2, 9)))
 
 
 @dataclass(frozen=True)

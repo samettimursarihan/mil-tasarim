@@ -1,4 +1,4 @@
-"""3. aşama terminal raporu: rulmanlar, federler, montaj, çakışma, parça listesi, genel sonuç."""
+"""3. aşama terminal raporu: rulmanlar, federler, montaj, çakışma, omuzlar, parça listesi, genel sonuç."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import math
 from collections.abc import Callable
 from pathlib import Path
 
-from .assembly import num_mm
+from .assembly import AxialSupport, num_mm
 from .bearings import (
     BEARING_KIND_NAMES,
     RADIAL_FACTOR,
@@ -16,6 +16,7 @@ from .bearings import (
     Candidate,
     EquivalentLoad,
 )
+from .elements import axial_text
 from .fatigue import STATUS_FAIL, FatigueResult
 from .fatigue_report import fmt_safety
 from .input_loader import DEFAULT_CATALOG
@@ -187,6 +188,18 @@ def _print_key(out, k: KeyResult) -> None:
     out(f"  Sonuç: {k.status}{tail}")
 
 
+def _support_text(s: AxialSupport) -> str:
+    face = "sağ" if s.side > 0 else "sol"
+    if s.has_shoulder:
+        where = f"omuz x = {num_mm(s.boundary)} mm, Ø{num_mm(s.neighbour)}"
+        where += f", boşluk {num_mm(s.gap)} mm" if s.gap is not None else ""
+    else:
+        reason = "mil ucu" if s.neighbour is None else f"yandaki kademe Ø{num_mm(s.neighbour)}"
+        where = f"omuz yok ({reason})"
+    return (f"{s.label}, Ø{num_mm(s.seat_diameter)}: {fmt(s.force)} N {axial_text(s.direction)}{case_note(s.ratio)} → "
+            f"{face} yüz, {where}")
+
+
 def print_selection_report(inp: ShaftInput, sres: SelectionResult, out: Callable[[str], None] = print,
                            details_only: bool = False, final: bool = True) -> None:
     """details_only=True: parça listesi, uyarılar ve sonuç yazılmaz (PDF bunları ayrıca gösterir).
@@ -239,9 +252,17 @@ def print_selection_report(inp: ShaftInput, sres: SelectionResult, out: Callable
     else:
         out("  Çakışma yok.")
 
+    if sres.supports:
+        _heading(out, "5. Eksenel kuvvetin dayandığı yüzeyler")
+        out("Boşluk varsa araya burç konur ya da kademe sınırı kaydırılır.")
+        for s in sres.supports:
+            out(f"  {_support_text(s)}")
+        if sres.shoulder_note is not None:
+            out(f"Not: {sres.shoulder_note}")
+
     if details_only:
         return
-    _heading(out, "5. Parça listesi")
+    _heading(out, f"{6 if sres.supports else 5}. Parça listesi")
     print_parts_list(sres, out)
 
     if sres.coverage_warnings:

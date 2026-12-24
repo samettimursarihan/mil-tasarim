@@ -1,4 +1,4 @@
-"""3. aşama: rulman ve feder seçimi, montaj ve çakışma kontrolü, genel sonuç."""
+"""3. aşama: rulman ve feder seçimi, montaj, çakışma ve omuz kontrolü, genel sonuç."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from .assembly import (
     GEOM_TOL,
     AxialSpan,
+    AxialSupport,
+    axial_support,
     find_collisions,
     mm,
     mounting_sides,
@@ -16,7 +18,8 @@ from .assembly import (
     sorted_steps,
 )
 from .bearings import BearingLoad, BearingResult, select_bearing
-from .elements import element_names
+from .calculations import worst
+from .elements import element_names, genitive
 from .fatigue import MISSING_SUFFIX, STATUS_FAIL, FatigueResult
 from .keys import KeyResult, select_key
 from .models import ShaftInput, ShaftResult
@@ -50,6 +53,15 @@ class SelectionResult:
     collisions: tuple[tuple[AxialSpan, AxialSpan], ...]
     coverage_warnings: tuple[str, ...]   # 2. aşama uyarıları + feder yerleri
     overall_status: str
+    supports: tuple[AxialSupport, ...] = ()     # eksenel kuvvetin dayandığı yüzeyler; karara girmez
+
+    @property
+    def shoulder_note(self) -> str | None:
+        """Omzu olmayan yüzeyler için not; hepsinin omzu varsa None."""
+        missing = [f"{s.owner} {'sağında' if s.side > 0 else 'solunda'}" for s in self.supports if not s.has_shoulder]
+        if not missing:
+            return None
+        return f"Eksenel kuvvet için omuz yok: {', '.join(missing)}. Burç, segman ya da somun gerekir."
 
     def mount_side(self, label: str) -> str | None:
         for m in self.mounting:
@@ -82,6 +94,34 @@ def bearing_loads(inp: ShaftInput, res: ShaftResult, label: str) -> tuple[Bearin
         if force < 1e-9 * max(a, b, 1.0):
             force = 0.0
         result.append(BearingLoad(case.ratio, force, abs(case.axial_reaction) if label == inp.locating else 0.0))
+    return tuple(result)
+
+
+def axial_supports(inp: ShaftInput, res: ShaftResult, bearings: list[BearingResult],
+                   keys: tuple[KeyResult, ...]) -> tuple[AxialSupport, ...]:
+    """Eksenel kuvvetin dayandığı yüzeyler; bütün yük durumlarında, her yön için en büyük kuvvet.
+
+    Helis dişli kuvvetin yönündeki yüzünden dayanır. Sabit yatağın iç bileziğini mil, kuvvetin geldiği yandaki
+    omuzla iter: ΣFx sağa ise bilezik sol yüzünden tutulur.
+    """
+    hubs = {k.spec.element_index: k.spec.hub_width for k in keys}
+    widths = {b.label: b.selected.width for b in bearings if b.selected is not None}
+    gears: list[list[tuple[float, float]]] = [[], []]        # her elemanda (r, Fx)
+    for case in res.cases:
+        forces = iter(case.forces)                           # önce kaplin dışındaki elemanlar, sonra ek kuvvetler
+        for i, element in enumerate(inp.elements):
+            fx = next(forces).fx if element.kind != "coupling" else 0.0
+            gears[i].append((case.ratio, fx))
+    rows = [(name, genitive(name), element.x, loads, 1, hubs.get(i))
+            for i, (name, element, loads) in enumerate(zip(element_names(inp), inp.elements, gears))]
+    rows.append((f"{inp.locating} yatağı", f"{inp.locating} yatağının", inp.locating_x,
+                 [(case.ratio, -case.axial_reaction) for case in res.cases], -1, widths.get(inp.locating)))
+    result = []
+    for label, owner, x, loads, face, width in rows:
+        for direction in dict.fromkeys(1 if fx > 0 else -1 for _, fx in loads if fx):
+            ratio, fx = worst([v for v in loads if v[1] * direction > 0], lambda v: abs(v[1]))
+            result.append(axial_support(inp.fatigue.steps, x, label, owner, abs(fx), ratio, direction,
+                                        face * direction, width))
     return tuple(result)
 
 
@@ -150,4 +190,5 @@ def analyze_selection(inp: ShaftInput, res: ShaftResult, fres: FatigueResult) ->
         collisions=collisions,
         coverage_warnings=tuple(coverage),
         overall_status=overall,
+        supports=axial_supports(inp, res, bearings, keys),
     )

@@ -515,11 +515,23 @@ def other_values(a):
     return {name: finite(v) for name, v in values.items()}
 
 
+def shoulder_values(a, turn=1):
+    """Eksenel kuvvetin dayandığı yüzeyler; turn = −1: uçtan uca çevrilmiş mildeki karşılıkları."""
+    names = {"A yatağı": "B yatağı", "B yatağı": "A yatağı"} if turn < 0 else {}
+    return {(names.get(s.label, s.label), turn * s.direction): (
+        turn * s.side, s.ratio, s.has_shoulder, s.neighbour, close(s.force, 1e-7),
+        close(turn * s.boundary), None if s.gap is None else close(s.gap)) for s in a.sres.supports}
+
+
+@pytest.mark.parametrize("free", ["ball", "roller"])
 @pytest.mark.parametrize("ratio", [1, 0, -1, -0.4])
 @pytest.mark.parametrize("name", [*NEW_EXAMPLES, "zor"])
-def test_mirror_and_end_to_end_turn(name, ratio):
+def test_mirror_and_end_to_end_turn(name, ratio, free):
     data = with_ratio(design(name), ratio)
-    base = run(name, ratio)
+    data["bearings_design"]["free_bearing"] = free
+    base = run(name, ratio) if free == "ball" else analyze(data)
+    assert {b.kind for b in base.sres.bearings} == {"ball", free}
+    assert bool(base.sres.supports) == (name != "kasnak_disli")
     for transform, swap in ((mirrored, False), (turned, True)):
         a = analyze(transform(data))
         expected = bearing_values(base)[::-1] if swap else bearing_values(base)
@@ -530,6 +542,7 @@ def test_mirror_and_end_to_end_turn(name, ratio):
         for key in want:
             assert got[key] == close(want[key], 1e-7), (transform.__name__, key)
         assert a.overall == base.overall
+        assert shoulder_values(a, -1 if swap else 1) == shoulder_values(base)
         assert [b.selected.name for b in a.sres.bearings][:: -1 if swap else 1] \
             == [b.selected.name for b in base.sres.bearings]
 

@@ -72,7 +72,8 @@ class Analysis:
     def notices(self, model: ModelResult | None = None) -> list[Notice]:
         notices = collect_notices(self.fres, self.sres, self.cad, model.warnings if model is not None else (),
                                   self.stiff.notices if self.stiff is not None else ())
-        notes = (bearing_order_note(self.inp), key_torsion_note(self.inp), key_axial_note(self.inp))
+        notes = (bearing_order_note(self.inp), key_torsion_note(self.inp), key_axial_note(self.inp),
+                 self.sres.shoulder_note if self.sres is not None else None)
         return [Notice(KIND_NOTE, n) for n in notes if n is not None] + notices
 
     def lowest_fatigue(self) -> SectionResult | None:
