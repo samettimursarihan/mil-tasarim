@@ -13,8 +13,8 @@ from shaft_sizing.fatigue_plotting import build_profile_figure, build_smith_figu
 from shaft_sizing.fatigue_report import print_fatigue_report
 from shaft_sizing.force_plotting import build_force_figure
 from shaft_sizing.pipeline import create_plots
-from shaft_sizing.plotting import COLOR_Y, COLOR_Z, TEXT_2, build_diagram_figure
-from shaft_sizing.report import print_report
+from shaft_sizing.plotting import COLOR_Y, COLOR_Z, TEXT, TEXT_2, build_diagram_figure
+from shaft_sizing.report import fmt, print_report
 from shaft_sizing.selection_report import print_selection_report
 from shaft_sizing.stiffness_plotting import build_deflection_figure, shape_direction
 from shaft_sizing.stiffness_report import print_stiffness_report
@@ -183,6 +183,49 @@ def test_force_figure_directions(name):
             assert all(start == close(np.array(contact), 1e-9) for start, _ in arrows(ax, COLOR_Y) + arrows(ax, COLOR_Z))
         assert ("⊗" in texts(ax)) == (f.fx > 0) and ("⊙" in texts(ax)) == (f.fx < 0)
     plt.close(fig)
+
+
+@pytest.mark.parametrize("power_input", [1, 2])
+@pytest.mark.parametrize("rotation", ["cw", "ccw"])
+@pytest.mark.parametrize("name", ["ara_mil", "kasnak_disli", "helis", "zor"])
+def test_arrows_follow_the_forces(name, rotation, power_input):
+    """Dönüş yönü ve güç girişinin dört birleşiminde oklar hesaplanan kuvvetlerin yönünde."""
+    a = analyze(design(name) | {"rotation": rotation, "power_input": power_input})
+    assert (a.inp.rotation, a.inp.power_input) == ({"cw": 1, "ccw": -1}[rotation], power_input)
+    spin = a.inp.rotation
+    loads = iter(a.res.forces)
+    for i, (ax, e, mag) in enumerate(zip(build_force_figure(a.inp, a.res).axes, a.inp.elements, a.res.element_forces)):
+        if e.kind == "coupling":
+            continue
+        f = next(loads)
+        found = {color: [end - start for start, end in arrows(ax, color)] for color in (COLOR_Y, COLOR_Z)}
+        units = {color: [v / np.linalg.norm(v) for v in vectors] for color, vectors in found.items()}
+        if e.kind == "pulley":
+            assert units[COLOR_Z] == [] and units[COLOR_Y][0] * mag.belt == close(np.array([f.fz, f.fy]), 1e-6, 1e-6)
+            continue
+        (ft,), (fr,) = units[COLOR_Y], units[COLOR_Z]
+        assert mag.tangential * ft + mag.radial * fr == close(np.array([f.fz, f.fy]), 1e-6, 1e-6)
+        # Fr merkeze doğrudur; Ft'nin mile verdiği tork gücü veren elemanda dönüş yönünde, alanda terstir
+        contact = np.array([math.sin(e.mesh_angle), math.cos(e.mesh_angle)])
+        assert fr == close(-contact, 1e-6, 1e-6)
+        clockwise = contact[1] * ft[0] - contact[0] * ft[1]
+        assert clockwise == close(spin if i + 1 == power_input else -spin, 1e-6)
+        assert ("⊗" in texts(ax)) == (f.fx > 0) and ("⊙" in texts(ax)) == (f.fx < 0)
+
+    r = a.stiff                                              # sehim grafiği: en büyük sehmin durumu ve yönü
+    direction, forces = shape_direction(r), next(c.forces for c in a.res.cases if c.ratio == r.y_max.ratio)
+    expected = {}
+    for f in forces:
+        expected[round(f.x * 1e3, 6)] = expected.get(round(f.x * 1e3, 6), 0) + f.fy * direction[0] + f.fz * direction[1]
+    panel = build_deflection_figure(a.inp, r, a.res)[0].axes[0]
+    drawn = {round(float(end[0]), 6): end[1] - start[1] for start, end in arrows(panel, TEXT)}
+    largest = max(map(abs, expected.values()))
+    expected = {x: v for x, v in expected.items() if abs(v) > 1e-6 * largest}
+    assert drawn.keys() == expected.keys() and len(drawn) >= 1
+    assert all((drawn[x] > 0) == (v > 0) for x, v in expected.items())
+    labels = {round(float(t.xy[0]), 6): t.get_text() for t in panel.texts if t.get_text().startswith("F = ")}
+    assert labels == {x: f"F = {fmt(abs(v), 0)} N" for x, v in expected.items()}
+    assert panel.yaxis_inverted() == (not r.two_planes)
 
 
 def test_force_figure_only_for_new_layouts(tmp_path):

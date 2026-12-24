@@ -13,11 +13,20 @@ import yaml
 from shaft_sizing.bearings import (
     BearingLoad,
     actual_life_hours,
+    axial_factors,
     equivalent_load,
     required_dynamic_load,
     select_bearing,
 )
-from shaft_sizing.calculations import analyze_shaft, axial_at, axial_loads, load_ratios, moment_at, torque_at
+from shaft_sizing.calculations import (
+    analyze_shaft,
+    axial_at,
+    axial_loads,
+    load_ratios,
+    min_solid_diameter,
+    moment_at,
+    torque_at,
+)
 from shaft_sizing.input_loader import InputError, parse_input
 from shaft_sizing.models import BearingSpec, ShaftStep
 from shaft_sizing.pipeline import Analysis
@@ -217,6 +226,25 @@ def test_static_diameter(name, ratio, d_min, x, side, governing):
     assert math.hypot(sigma, math.sqrt(3) * tau) == close(a.inp.yield_strength / a.inp.safety_factor, 1e-9)
 
 
+@pytest.mark.parametrize("moment, torque, axial, d", [(0, 0, 100_000, 29.1346), (100, 50, 500_000, 65.9344),
+                                                      (0, 0, -100_000, 29.1346), (100, -50, -500_000, 65.9344)])
+def test_static_diameter_with_dominant_axial_force(moment, torque, axial, d):
+    """Re = 300 MPa, S = 2; M = T = 0 iken d = √(4·|N|·S/(π·Re))."""
+    assert min_solid_diameter(moment, torque, 300e6, 2, axial) * 1e3 == close(d, 1e-5)
+
+
+@pytest.mark.parametrize("name, ratio", [("ara_mil", 1), ("ara_mil", -1), ("ara_mil", 0), ("zor", 0), ("zor", -0.4)])
+def test_equivalent_moment_gives_the_diameter(name, ratio):
+    """Raporda yazılan eşdeğer moment, eksenel kuvvetin payı ile birlikte d_min'i verir."""
+    a = run(name, ratio)
+    c = a.res.critical
+    assert c.axial != 0
+    d3 = c.equivalent * 16 * a.inp.safety_factor / (math.pi * a.inp.yield_strength)
+    assert d3 == close(a.res.min_diameter ** 3, 1e-9)
+    assert c.equivalent == close(math.hypot(2 * (c.moment + abs(c.axial) * a.res.min_diameter / 8),
+                                            math.sqrt(3) * c.torque), 1e-9)
+
+
 # ------------------------------------------------------------------ yorulma
 
 FATIGUE = {      # her kesitte S_yorulma, S_akma, gerekli çap
@@ -306,6 +334,17 @@ def test_axial_factors_in_the_examples():
     h = run("helis").sres.bearings[0].chosen.dynamic
     assert (h.e, h.y) == close((0.2643, 1.6786)) and h.combined
     assert all(load.axial == 0 for load in run("ara_mil", -1).sres.bearings[1].loads)      # serbest yatak
+
+
+@pytest.mark.parametrize("q, e, y", [(0.3, 0.22, 2), (0.5, 0.24, 1.8), (0.9, 0.28, 1.6), (1.6, 0.32, 1.4), (3, 0.36, 1.2),
+                                     (6, 0.43, 1)])
+def test_axial_factor_columns(q, e, y):
+    """Bileşik yük tablosunun altı sütunu; e, Fa/Fr sınırının iki yanında da sınanır."""
+    assert axial_factors(q) == close((e, y), 1e-12)
+    c0, f0, fa = 10_000.0, 14.0, q * 10_000 / 14
+    below, above = (equivalent_load(BearingLoad(1, fa / ratio, fa), f0, c0) for ratio in (0.99 * e, 1.01 * e))
+    assert below.p == below.load.radial and not below.combined
+    assert above.combined and above.p == close(max(above.load.radial, 0.56 * above.load.radial + y * fa), 1e-9)
 
 
 def test_locating_bearing_takes_the_axial_load():
@@ -404,6 +443,17 @@ def test_deflection_and_slope(name, ratio):
     assert y_x is None or c.y_max.x * 1e3 == pytest.approx(y_x, abs=0.1)
     assert [p.value * 1e4 for p in (c.slope_a, c.slope_b, c.slope_max)] == close([slope_a, slope_b, slope_max])
     assert c.slope_max.x * 1e3 == pytest.approx(slope_x)
+
+
+@pytest.mark.parametrize("name, left, span, right", [
+    ("ara_mil", 6.916, 39.813, 8.602), ("kasnak_disli", 67.413, 6.670, 1.569), ("helis", 2.824, 18.965, 22.854),
+])
+def test_largest_deflection_of_each_zone(name, left, span, right):
+    """A'nın solu, yataklar arası, B'nin sağı."""
+    a = run(name)
+    for r in (a.stiff, a.stiff.case(1)):
+        assert [p.value * 1e6 for p in (r.y_left, r.y_span, r.y_right)] == close([left, span, right])
+        assert r.y_left.x <= a.inp.bearing_a_x <= r.y_span.x <= a.inp.bearing_b_x <= r.y_right.x
 
 
 @pytest.mark.parametrize("name, speeds, hand, twist", [
