@@ -406,7 +406,7 @@ def render_header(a: Analysis, model) -> None:
         g = lowest.governing
         c2.metric("En düşük S_yorulma", fmt_safety(g.stress.safety_fatigue))
         side = side_label(g.side) if len(lowest.sides) > 1 else ""
-        c2.caption(f"{lowest.section.name}, x = {fmt(lowest.section.x * 1e3, 1)}{side} mm")
+        c2.caption(f"{plain(lowest.section.name)}, x = {fmt(lowest.section.x * 1e3, 1)}{side} mm")
     c3.metric("Rulmanlar (A / B)", " / ".join(names) or "–")
     c4.metric("Uyarı sayısı", str(warnings))
     c4.caption(f"ayrıca {len(notices) - warnings} not")
@@ -458,6 +458,11 @@ def render_files(result: dict[str, Any]) -> None:
         step.caption(f"V = {fmt(m.volume * 1e9, 1)} mm³, m = {fmt(m.mass, 4)} kg")
 
 
+def plain(text: str) -> str:
+    """'2. dişli …' ile başlayan metin sıra numaralı liste sayılmasın."""
+    return re.sub(r"^(\d+)\.", r"\1\\.", text)
+
+
 def report_text(print_function, *args, **kwargs) -> str:
     lines: list[str] = []
     print_function(*args, out=lines.append, **kwargs)
@@ -494,7 +499,7 @@ def render_tabs(result: dict[str, Any], model) -> None:
     with summary:
         reasons = failure_reasons(a.fres, a.sres, a.stiff)
         if reasons:
-            st.markdown("**YETERSİZ gerekçeleri**\n" + "\n".join(f"- {r}" for r in reasons))
+            st.markdown("**YETERSİZ gerekçeleri**\n" + "\n".join(f"- {plain(r)}" for r in reasons))
         if not a.inp.basic:
             st.markdown("**Kuvvetler** (tam torkta; artı yönler: yukarı, sağa, mil boyunca sağ uca)")
             st.dataframe(pd.DataFrame(force_rows(a.inp, a.res), columns=list(FORCE_COLUMNS)), hide_index=True)

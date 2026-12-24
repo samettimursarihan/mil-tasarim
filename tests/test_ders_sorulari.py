@@ -15,8 +15,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from shaft_sizing.bearings import actual_life_hours, life_million_revs, required_dynamic_load
-from shaft_sizing.calculations import analyze_loads, torque_at
+from shaft_sizing.bearings import (
+    BearingLoad,
+    actual_life_hours,
+    equivalent_load,
+    life_million_revs,
+    required_dynamic_load,
+)
+from shaft_sizing.calculations import analyze_loads, analyze_shaft, torque_at
 from shaft_sizing.fatigue import mean_equivalent_stress, pre_diameter
 from shaft_sizing.input_loader import parse_input
 from shaft_sizing.models import PointForce, PointTorque, ShaftStep
@@ -199,6 +205,96 @@ def gediktas_9_14():
             ("yatak tepkileri", rb.ry, 5426), ("yatak tepkileri", rb.rz, 2546)]
 
 
+# ------------------------------------------------------------------ iki elemanlı girdiyle
+
+RPM = 1000      # tork verilmiş; devir yalnız gücü bulmak için
+
+
+def gear(x, d, tan_alpha, mesh=0, tan_beta=0.0, hand="left"):
+    """tan_alpha: normal kesitte tan(α_n); sorudaki tan(α_n)/cos(β) oranı cos(β) ile çarpılmış olarak."""
+    beta = math.atan(tan_beta)
+    item = {"type": "gear", "x_mm": x, "pitch_diameter_mm": d, "mesh_angle_deg": mesh,
+            "pressure_angle_deg": math.degrees(math.atan(tan_alpha * math.cos(beta)))}
+    return item | ({"helix_angle_deg": math.degrees(beta), "hand": hand} if tan_beta else {})
+
+
+def pulley(x, d, k, pull):
+    return {"type": "pulley", "x_mm": x, "diameter_mm": d, "force_factor": k, "pull_angle_deg": pull}
+
+
+def shaft(torque, bearings, elements, power_input=1, extra_loads=()):
+    """(A tepkisi, B tepkisi, moment(x, taraf) → (düşey, yatay, bileşke))"""
+    res = analyze_shaft(parse_input({
+        "power_kw": torque * 2 * math.pi * RPM / 60 / 1e3, "speed_rpm": RPM, "power_input": power_input,
+        "bearings": {"a_mm": bearings[0], "b_mm": bearings[1]}, "elements": elements, "extra_loads": list(extra_loads),
+        "material": {"yield_strength_mpa": 295}, "safety_factor": 2,
+    }))
+    assert res.torque == pytest.approx(torque)
+    d = res.distributions
+
+    def moment(x, side=1):
+        i = next(i for i, s in enumerate(d.side) if s == side and abs(d.x[i] * 1e3 - x) < 1e-6)
+        return d.moment_y[i], d.moment_z[i], d.moment_resultant[i]
+    return res.reaction_a, res.reaction_b, moment
+
+
+def reactions(ra, rb, a, b):
+    """Tepkilerin (düşey, yatay) bileşenleri."""
+    return [("yatak tepkileri", value, expected)
+            for value, expected in zip((ra.ry, ra.rz, rb.ry, rb.rz), (*a, *b))]
+
+
+@question(GEDIKTAS, "4.3")
+def gediktas_4_3_elemanlarla():
+    ra, rb, moment = shaft(1080, (0, 750), [pulley(250, 600, 760 / 360, 270), gear(950, 250, 320 / 864, mesh=90)],
+                           extra_loads=[{"x_mm": 250, "fy_n": -1200}])
+    return [*reactions(ra, rb, (3104, 4213.3), (10544, 6586.7)),
+            ("moment", moment(250)[2], 1308.3), ("moment", moment(750)[2], 1842.7)]
+
+
+@question(GEDIKTAS, "4.4")
+def gediktas_4_4():
+    ra, rb, moment = shaft(67, (250, 2500), [pulley(0, 300, 1, 180), pulley(2000, 400, 2, 180)])
+    return [("yatak tepkileri", ra.resultant, 646), ("yatak tepkileri", rb.resultant, 471),
+            ("moment", moment(250)[2], 111.8), ("moment", moment(2000)[2], 235.5)]
+
+
+@question(GEDIKTAS, "4.5")
+def gediktas_4_5_elemanlarla():
+    ra, rb, moment = shaft(767.4, (0, 2550), [pulley(750, 1200, 2, 180), pulley(1950, 500, 2, 90)])
+    return [*reactions(ra, rb, (1807, 1445), (753, 4695)),
+            ("moment", moment(750)[2], 1735.2), ("moment", moment(1950)[2], 2852.9)]
+
+
+@question(GEDIKTAS, "4.11")
+def gediktas_4_11():
+    ra, rb, moment = shaft(285, (0, 750), [pulley(100, 300, 200 / 190, 270), gear(600, 300, 65 / 190, tan_beta=40 / 190)],
+                           power_input=2)
+    return [*reactions(ra, rb, (50, 1353), (600, 1253)), ("moment", moment(100)[1], 135.3),
+            ("moment", moment(600)[1], 187.95), ("moment", moment(600, -1)[0], 30), ("moment", moment(600)[0], 90)]
+
+
+@question(GEDIKTAS, "4.12")
+def gediktas_4_12():
+    ra, rb, moment = shaft(340.3, (200, 400), [pulley(0, 400, 1980 * 0.4 / (2 * 340.3), 180),
+                                               gear(580, 166, 138 / 410, tan_beta=55 / 410)])
+    return [*reactions(ra, rb, (2946, 3690), (414, 7790)),
+            ("moment", moment(200)[2], 396.0), ("moment", moment(400)[2], 765.3)]
+
+
+@question(GEDIKTAS, "6.3.19")
+def gediktas_6_3_19():
+    ra, rb, _ = shaft(420, (140, 320), [pulley(0, 210, 1.5, 90), gear(260, 210, 0.3, mesh=180, tan_beta=0.2)])
+    return [("yatak tepkileri", ra.resultant, 12030), ("yatak tepkileri", rb.resultant, 2027),
+            ("gerekli C", required_dynamic_load(ra.resultant, life_million_revs(250, 9000)), 61800)]
+
+
+@question(GEDIKTAS, "6.3.6")
+def gediktas_6_3_6():
+    p = equivalent_load(BearingLoad(1, 2975, 850), 13, 22800).p
+    return [("eşdeğer yük", p, 3196), ("ömür", actual_life_hours(32000, p, 1500), 11094)]
+
+
 # ------------------------------------------------------------------ basit mesnetli kiriş: build_beam
 
 def centre_mass(diameter, length, e_gpa, density, mass):
@@ -273,12 +369,16 @@ def readme_lines() -> list[str]:
     def percent(values: list[Value]) -> str:
         return f"{max(abs(abs(c) / e - 1) for _, c, e in values) * 100:.2f}".replace(".", ",")
 
-    solved = [(q, q.solve()) for q in sorted(QUESTIONS, key=order)]
-    everything = [v for _, values in solved for v in values]
-    lines = [f"{len(solved)} soruda {len(everything)} değer; en büyük fark %{percent(everything)}"]
-    for q, values in solved:
+    solved: dict[tuple[str, str], list[list[Value]]] = {}
+    for q in sorted(QUESTIONS, key=order):
+        solved.setdefault((q.source, q.number), []).append(q.solve())
+    count = sum(len(ways[0]) for ways in solved.values())      # iki yolla çözülen soru bir kez sayılır
+    everything = [v for ways in solved.values() for values in ways for v in values]
+    lines = [f"{len(solved)} soruda {count} değer; en büyük fark %{percent(everything)}"]
+    for (source, number), ways in solved.items():
+        values = [v for way in ways for v in way]
         names = ", ".join(dict.fromkeys(name for name, *_ in values))
-        lines.append(f"| {q.source} | {q.number} | {names} | {percent(values)} |")
+        lines.append(f"| {source} | {number} | {names} | {percent(values)} |")
     return lines
 
 

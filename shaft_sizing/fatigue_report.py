@@ -94,7 +94,7 @@ def _print_side(out, inp: ShaftInput, sec: SectionResult, side: SideResult, b1: 
     d = sec.diameter
     ratio = num(fat.torque_ratio) if fat.torque_ratio >= 0 else f"({num(fat.torque_ratio)})"
     s_eg, tau = fmt(st.sigma_bending * MPA), fmt(st.sigma_torsion / SQRT3 * MPA)
-    tau_m = fmt(st.sigma_mean / SQRT3 * MPA)
+    tau_m = fmt(st.sigma_torsion / SQRT3 * (1 + fat.torque_ratio) / 2 * MPA)
     tau_a = fmt(st.sigma_torsion / SQRT3 * (1 - fat.torque_ratio) / 2 * MPA)
     out("    σ_eg = 32M/(πd³)")
     out(f"         = 32·{fmt(side.moment, 3)}/(π·{fmt(d, 4)}³) = {s_eg} MPa{case_note(side.bending_case.ratio)}")

@@ -1,4 +1,5 @@
 """Arayüz testleri (streamlit AppTest)."""
+import base64
 import os
 import sys
 import tempfile
@@ -12,7 +13,7 @@ pytest.importorskip("streamlit")
 from streamlit.runtime.memory_media_file_storage import MemoryMediaFileStorage  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-from shaft_sizing import step_worker  # noqa: E402
+from shaft_sizing import pipeline, step_worker  # noqa: E402
 from shaft_sizing.cad_model import CadError, ModelResult  # noqa: E402
 from tests.test_selection import EXAMPLES  # noqa: E402
 
@@ -585,3 +586,172 @@ def test_torsion_type(at, downloads):
     upload(at, raw)
     assert widget(at.selectbox, "torsion").value == "Özel oran"
     assert widget(at.text_input, "torque_ratio").value == "0,5"
+
+
+# ------------------------------------------------------------------ iki eleman, yönler ve ek kuvvetler
+
+PIXEL = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    """Çok yeniden çizim yapan testlerde grafiklerin yerine tek piksel; grafikler ayrı test edilir."""
+    def plots(analysis, out_dir, stem):
+        path = Path(out_dir) / f"{stem}_sehim.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(PIXEL)
+        return [("Grafik", path)]
+    monkeypatch.setattr(pipeline, "create_plots", plots)
+
+
+def labels(at):
+    return [w.label for w in (*at.text_input, *at.selectbox)]
+
+
+def value(at, field):
+    return widget((*at.text_input, *at.selectbox), field).value
+
+
+@pytest.mark.parametrize("name, metrics, forces", [
+    ("ara_mil", ("23,37 mm", "3,190", "6206 / 6306"),
+     [["1. dişli", "1313,0", "488,6", "279,1", "-488,6", "1313,0", "-279,1"],
+      ["2. dişli", "3501,4", "1302,9", "744,2", "1302,9", "3501,4", "744,2"]]),
+    ("kasnak_disli", ("17,17 mm", "2,745", "6305 / 6005"),
+     [["Kasnak", "–", "–", "–", "0,0", "994,7", "0,0"], ["Dişli", "994,7", "362,0", "–", "362,0", "994,7", "0,0"],
+      ["Kasnak ağırlığı", "–", "–", "–", "-40,0", "0,0", "0,0"]]),
+])
+def test_new_examples(at, downloads, name, metrics, forces):
+    at.selectbox(key="example").set_value(name).run()
+    assert not at.exception and not at.error and verdict(at) == ["### GENEL SONUÇ: UYGUN"]
+    shown = {m.label: m.value for m in at.metric}
+    assert (shown["d_min (1. aşama)"], shown["En düşük S_yorulma"], shown["Rulmanlar (A / B)"]) == metrics
+    table = next(d.value for d in at.dataframe if "Fa [N]" in d.value.columns)
+    columns = ["Yük", "Ft [N]", "Fr [N]", "Fa [N]", "Düşey [N]", "Yatay [N]", "Eksenel [N]"]
+    assert table[columns].values.tolist() == forces
+    assert at.image[0].proto.imgs[0].caption == "Kuvvet şeması (mile sol uçtan bakış)" and len(at.image) == 6
+    raw = downloads[f"{name}.yaml"]
+    assert yaml.safe_load(raw) == example(name)
+    before = snapshot(at)
+    at.selectbox(key="example").set_value("ornek").run()
+    upload(at, raw, f"{name}.yaml")
+    assert snapshot(at) == before and not at.error
+
+
+def test_numbered_names_are_not_shown_as_a_list(quick, at):
+    """'2. dişli …' ile başlayan yazı Markdown'da sıra numaralı liste sayılmaz."""
+    at.selectbox(key="example").set_value("ara_mil").run()
+    assert "2\\. dişli feder yuvası, x = 140,0⁺ mm" in [c.value for c in at.caption]
+    type_in(at, "gear_key_hub_width_mm", "20")
+    reasons, = (m.value for m in at.markdown if "YETERSİZ gerekçeleri" in m.value)
+    assert "\n- 1\\. dişli federi: " in reasons
+
+
+def test_default_layout_keeps_the_old_fields(quick, at):
+    assert [value(at, f) for f in ("element1", "element2", "power_input", "rotation", "locating")] == \
+        ["Dişli", "Kaplin", "2. eleman", "Saat yönü", "A"]
+    shown = labels(at)
+    for label in ("Dişli x [mm]", "Dişli taksimat çapı [mm]", "Kavrama açısı [°]", "Kaplin x [mm]", "Helis açısı [°]",
+                  "Kavrama yeri [°]", "Güç girişi", "Dönüş yönü (sol uçtan bakınca)", "Sabit yatak"):
+        assert shown.count(label) == 1, label
+    assert "Helis yönü" not in shown and "Kasnak x [mm]" not in shown
+    helps = " ".join(c.value for c in at.caption)
+    assert "Mile sol uçtan bakın: 0° üst, 90° sağ, 180° alt, 270° sol." in helps and "S1" not in helps
+
+
+def test_changing_the_element_type(quick, at, downloads):
+    at.selectbox(key="example").set_value("tasarim_rijitlik").run()
+    type_in(at, "gear_x_mm", "90")
+    widget(at.selectbox, "element1").set_value("Kasnak")
+    at.run()
+    shown = labels(at)
+    for label in ("Kasnak x [mm]", "Kasnak çapı [mm]", "Mil kuvveti katsayısı k", "Kayışın çekme yönü [°]"):
+        assert shown.count(label) == 1, label
+    assert not {"Dişli x [mm]", "Kavrama açısı [°]", "Helis açısı [°]"} & set(shown)
+    assert "k = (S1 + S2)/(S1 − S2). Kol kuvvetleri oranı 3 ise k = 2; zincirde yaklaşık 1." in [c.value for c in at.caption]
+    assert value(at, "gear_x_mm") == "90"                   # yazılan değer durur
+    assert_only_error(at, "Kasnak çapı boş")
+    type_in(at, "pulley_diameter_mm", "120")
+    type_in(at, "force_factor", "2")
+    type_in(at, "pull_angle_deg", "45")
+    assert not at.error
+    a = analysis(at)
+    assert [e.kind for e in a.inp.elements] == ["pulley", "coupling"] and a.inp.elements[0].x == pytest.approx(0.09)
+    assert value(at, "gear_key_name") == "Kasnak federi" and a.sres.keys[0].element == "Kasnak"
+    raw = downloads["tasarim_rijitlik.yaml"]
+    assert yaml.safe_load(raw)["elements"][0] == {"type": "pulley", "x_mm": 90, "diameter_mm": 120, "force_factor": 2,
+                                                  "pull_angle_deg": 45}
+    before = snapshot(at)
+    widget(at.selectbox, "element2").set_value("Kasnak")    # aynı türden iki eleman numaralanır
+    at.run()
+    assert {"1. kasnak x [mm]", "2. kasnak x [mm]"} <= set(labels(at)) and "Kasnak x [mm]" not in labels(at)
+    widget(at.selectbox, "element2").set_value("Kaplin")
+    at.run()
+    assert snapshot(at) == before
+    widget(at.selectbox, "element1").set_value("Dişli")
+    at.run()
+    assert value(at, "pitch_diameter_mm") == "100" and analysis(at).inp.basic
+    upload(at, raw)
+    assert snapshot(at) == before
+
+
+def test_helix_and_direction_fields(quick, at, downloads):
+    at.selectbox(key="example").set_value("tasarim_rijitlik").run()
+    type_in(at, "helix_angle_deg", "20")
+    assert "Helis yönü" in labels(at)
+    assert_only_error(at, "Dişli: helis yönü boş")
+    widget(at.selectbox, "hand").set_value("Sağ")
+    at.run()
+    a = analysis(at)
+    assert a.res.element_forces[0].axial == pytest.approx(347.57, rel=REL)
+    assert a.res.min_diameter * 1e3 == pytest.approx(16.8082, rel=REL)
+    assert a.sres.bearings[0].chosen.dynamic.p == pytest.approx(856.4, rel=REL)
+    widget(at.selectbox, "locating").set_value("B")
+    at.run()
+    assert analysis(at).sres.bearings[1].chosen.dynamic.p == pytest.approx(891.08, rel=REL)
+    fz = analysis(at).res.forces[0].fz
+    widget(at.selectbox, "rotation").set_value("Saat yönünün tersi")
+    at.run()
+    assert analysis(at).res.forces[0].fz == pytest.approx(-fz)
+    widget(at.selectbox, "power_input").set_value("1. eleman")
+    at.run()
+    assert analysis(at).res.forces[0].fz == pytest.approx(fz)
+    type_in(at, "mesh_angle_deg", "90")
+    data = yaml.safe_load(downloads["tasarim_rijitlik.yaml"])
+    assert (data["rotation"], data["power_input"], data["bearings"]["locating"]) == ("ccw", 1, "B")
+    assert data["elements"][0]["mesh_angle_deg"] == 90 and data["elements"][0]["hand"] == "right"
+
+
+def test_extra_load_rows(quick, at, downloads):
+    at.selectbox(key="example").set_value("tasarim_rijitlik").run()
+    before = snapshot(at)
+    table = widget(at.data_editor, "extra_loads").value
+    assert list(table.columns) == ["name", "x_mm", "fy_n", "fz_n", "fa_n"] and table.empty
+    edit_table(at, "extra_loads", added=[{"name": "Zincir", "x_mm": "50", "fy_n": "−120,5", "fa_n": "40"}])
+    a = analysis(at)
+    assert [(e.name, e.x, e.fy, e.fz, e.fa) for e in a.inp.extra_loads] == [("Zincir", pytest.approx(0.05), -120.5, 0, 40)]
+    raw = downloads["tasarim_rijitlik.yaml"]
+    assert yaml.safe_load(raw)["extra_loads"] == [{"name": "Zincir", "x_mm": 50, "fy_n": -120.5, "fa_n": 40}]
+    with_load = snapshot(at)
+    edit_table(at, "extra_loads", added=[{"name": "Yarım", "fy_n": "5"}])
+    assert_only_error(at, "Ek kuvvetler, 1. satır: x boş")
+    edit_table(at, "extra_loads")                           # satır silindi
+    assert snapshot(at) == before
+    upload(at, raw)
+    assert snapshot(at) == with_load
+    key = widget(at.data_editor, "extra_loads").key         # dosyadan gelen satırı sil
+    at.session_state[key] = {"edited_rows": {}, "added_rows": [], "deleted_rows": [0]}
+    at.run()
+    assert not at.error and analysis(at).inp.basic and snapshot(at) == before
+
+
+def test_governing_load_case_is_shown(quick, at):
+    at.selectbox(key="example").set_value("kasnak_disli").run()
+    assert not any("Belirleyici yük durumu" in c.value for c in at.caption)
+    widget(at.selectbox, "torsion").set_value("Ters dönen, −T ile +T arası")
+    at.run()
+    assert verdict(at) == ["### GENEL SONUÇ: YETERSİZ"]
+    assert any(c.value.startswith("Belirleyici yük durumu tam tork olmayan kesitler: ") for c in at.caption)
+    table = next(d.value for d in at.dataframe if "Büyüklük" in d.value.columns)
+    row = table[table["Büyüklük"] == "Kasnakta sehim"].iloc[0]
+    assert row["Değer"] == "76,14 µm (r = −1)"
+    assert any("sınırın 1,36 katı" in e.value for e in at.error)

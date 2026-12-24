@@ -97,7 +97,7 @@ saat, 2,0 kg dişli ve 1,5 kg kaplin.
 ### Ders ve sınav sorularıyla karşılaştırma
 
 Kaynaklardaki sorular programla çözülüp kaynaktaki cevaplarla karşılaştırıldı:
-20 soruda 66 değer; en büyük fark %0,20.
+25 soruda 89 değer; en büyük fark %0,69.
 Testlerde izin verilen sınır %1'dir ([tests/test_ders_sorulari.py](tests/test_ders_sorulari.py)).
 
 | Kaynak | Soru | Karşılaştırılan büyüklük | En büyük fark (%) |
@@ -105,10 +105,15 @@ Testlerde izin verilen sınır %1'dir ([tests/test_ders_sorulari.py](tests/test_
 | Gediktaş | 4.1 | tork, Ft, Fr, yatak tepkileri, moment | 0,12 |
 | Gediktaş | 4.2 | tork, Ft, Fr, moment, eğilme gerilmesi, kayma gerilmesi | 0,16 |
 | Gediktaş | 4.3 | yatak tepkileri, moment | 0,02 |
-| Gediktaş | 4.5 | yatak tepkileri, moment | 0,02 |
+| Gediktaş | 4.4 | yatak tepkileri, moment | 0,13 |
+| Gediktaş | 4.5 | yatak tepkileri, moment | 0,09 |
 | Gediktaş | 4.6 | yatak tepkileri, moment, çap | 0,11 |
 | Gediktaş | 4.9 | çap | 0,02 |
+| Gediktaş | 4.11 | yatak tepkileri, moment | 0,03 |
+| Gediktaş | 4.12 | yatak tepkileri, moment | 0,06 |
 | Gediktaş | 6.3.3 | yatak tepkileri, ömür oranı | 0,00 |
+| Gediktaş | 6.3.6 | eşdeğer yük, ömür | 0,69 |
+| Gediktaş | 6.3.19 | yatak tepkileri, gerekli C | 0,13 |
 | Gediktaş | 9.4 | yatak tepkileri, moment | 0,01 |
 | Gediktaş | 9.6 | tork, Ft, Fr, yatak tepkileri | 0,04 |
 | Gediktaş | 9.14 | yatak tepkileri | 0,20 |
