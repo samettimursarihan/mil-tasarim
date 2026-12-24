@@ -44,7 +44,10 @@ python -m pytest -v
 
 Örnek: [examples/ornek.yaml](../examples/ornek.yaml). Eksik, bilinmeyen veya
 geçersiz bir alan olduğunda program Türkçe bir hata mesajı verir ve 1 çıkış
-koduyla durur.
+koduyla durur. YAML dosyasında ondalık ayırıcı noktadır.
+
+A her zaman soldaki yataktır. A yatağı B'nin sağında girilirse iki konum yer
+değiştirir; terminalde, PDF'te ve arayüzde "Yataklar soldan sağa sıralandı" notu çıkar.
 
 ### Modüller
 
@@ -168,7 +171,8 @@ altına inildiğinde de geçerlidir.
 
 - Dönen milde eğilme gerilmesi tam değişkendir (genlik σ_vg, ortalama 0).
   Burulma sabittir. Smith diyagramındaki ortalama gerilme σ_vm yalnızca
-  burulmadan gelir (von Mises eşdeğeri √3·τ).
+  burulmadan gelir (von Mises eşdeğeri √3·τ). Sık ters dönen ya da dur-kalk
+  çalışan millerde burulma da değişkendir; gerçek emniyet hesaplanandan düşüktür.
 - Smith diyagramının üst sınırı σ_eD + σ_m·tan36° doğrusudur ve σ_eAk'de kesilir.
   Basınç tarafı ve negatif ortalama gerilme incelenmez.
 - βk yalnızca genliğe (σ_vg) uygulanır. Ortalama gerilmeye ve akma kontrolüne
@@ -435,6 +439,10 @@ Kapatmak için açılan komut penceresini kapatın.
   doldurulur. Kademe, kritik kesit ve yuvarlatma tablolarında satır eklemek için
   alttaki boş satıra yazılır; silmek için satır seçilip çöp kutusuna basılır.
   Tamamen boş satırlar yok sayılır, yarım satırlar satır numarasıyla bildirilir.
+- **Sayı yazımı:** Alanlarda ve tablolarda "7,5" ile "7.5" aynıdır; tarayıcının dili
+  sonucu değiştirmez. Hem nokta hem virgül içeren ("1.500,5"), sayı olmayan ya da boş
+  girişte değer tahmin edilmez, hata mesajı çıkar. Tek ayırıcı her zaman ondalıktır:
+  "20.000" 20 olarak okunur ve hemen altında uyarı görünür.
 - **Sonuçlar:** Üstte genel sonuç, d_min, en düşük S_yorulma, rulmanlar ve uyarı
   sayısı; altta Özet, Grafikler, Hesap adımları, Parça listesi ve Uyarılar sekmeleri.
   Girdi hatalıysa yalnızca Türkçe hata mesajı görünür, eski sonuçlar kaldırılır.
@@ -459,7 +467,7 @@ Kapatmak için açılan komut penceresini kapatın.
 |---|---|
 | `app.py` | Streamlit sayfası; hesap yapmaz |
 | `shaft_sizing/pipeline.py` | Tüm aşamaları çalıştıran akış (komut satırıyla ortak) |
-| `shaft_sizing/form_data.py` | Form ile YAML arasında dönüşüm |
+| `shaft_sizing/form_data.py` | Form ile YAML arasında dönüşüm, sayı yazımının denetimi |
 | `shaft_sizing/step_worker.py` | STEP üretimi için ayrı süreç |
 
 | YETERSİZ sonuç | Hatalı girdi |

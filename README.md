@@ -91,9 +91,46 @@ saat, 2,0 kg dişli ve 1,5 kg kaplin.
 
 </details>
 
-## Doğrulama yöntemi
+## Doğrulama
 
-- Tepkiler, gerilmeler, emniyet katsayıları, rulman ömrü ve feder boyları,
+### Ders ve sınav sorularıyla karşılaştırma
+
+Kaynaklardaki sorular programla çözülüp kaynaktaki cevaplarla karşılaştırıldı:
+20 soruda 66 değer; en büyük fark %0,20.
+Testlerde izin verilen sınır %1'dir ([tests/test_ders_sorulari.py](tests/test_ders_sorulari.py)).
+
+| Kaynak | Soru | Karşılaştırılan büyüklük | En büyük fark (%) |
+|---|---|---|---|
+| Gediktaş | 4.1 | tork, Ft, Fr, yatak tepkileri, moment | 0,12 |
+| Gediktaş | 4.2 | tork, Ft, Fr, moment, eğilme gerilmesi, kayma gerilmesi | 0,16 |
+| Gediktaş | 4.3 | yatak tepkileri, moment | 0,02 |
+| Gediktaş | 4.5 | yatak tepkileri, moment | 0,02 |
+| Gediktaş | 4.6 | yatak tepkileri, moment, çap | 0,11 |
+| Gediktaş | 4.9 | çap | 0,02 |
+| Gediktaş | 6.3.3 | yatak tepkileri, ömür oranı | 0,00 |
+| Gediktaş | 9.4 | yatak tepkileri, moment | 0,01 |
+| Gediktaş | 9.6 | tork, Ft, Fr, yatak tepkileri | 0,04 |
+| Gediktaş | 9.14 | yatak tepkileri | 0,20 |
+| İTÜ Makina Elemanları I | final 14.01.2005, soru 6 | yatak tepkileri, gerekli C | 0,03 |
+| İTÜ Makina Elemanları I | 2. yıliçi 19.12.2005, soru 5 | rijitlik, birinci kritik devir | 0,02 |
+| İTÜ Makina Elemanları I | final 12.08.2011, soru 5 | gerekli C | 0,00 |
+| İTÜ Makina Elemanları I | final 07.08.2009, soru 5 | ömür | 0,00 |
+| İTÜ Mekanik Titreşimler | 1. vize, soru 9 | birinci kritik devir | 0,11 |
+| İTÜ Mekanik Titreşimler | 2. vize 09.12.2013, soru 1 | birinci kritik devir | 0,00 |
+| İTÜ Mekanik Titreşimler | 1. vize, soru 3 | rijitlik, doğal frekans | 0,09 |
+| İTÜ Mekanik Titreşimler | 1. vize, soru 8 | rijitlik, doğal frekans | 0,10 |
+| Mukavemet 2 | kademeli mil | dönme açısı | 0,04 |
+| Mukavemet 2 | dört torklu mil | tork, kayma gerilmesi | 0,03 |
+
+Kaynaklar: Gediktaş ve diğ., *Makina Elemanları Problemleri*; İTÜ Makina Elemanları I
+ve Mekanik Titreşimler sınavları; Mukavemet 2 ders örnekleri.
+
+Yorulma emniyet katsayısı, feder boyu ve eğim bu karşılaştırmada yoktur; onlar
+aşağıdaki testlerle denetlenir.
+
+### Testler
+
+- Tepkiler, gerilmeler, emniyet katsayıları, rulman ömrü, feder boyları ve eğim,
   önceden belirlenmiş beklenen değerlerle %0,1 bağıl toleransla karşılaştırılır.
 - Sehim ve kritik devir, düz mil için kitap formülleriyle ayrıca karşılaştırılır;
   eleman boyu yarıya indirildiğinde sonuç %0,01'den az değişir.
@@ -113,6 +150,8 @@ Testler hesapların seçilen yönteme uyduğunu gösterir; sonuçlar deneyle ya 
 
 **Hesap**
 - Eksenel yük hesaplanmaz.
+- Burulma sabit kabul edilir. Sık ters dönen ya da dur-kalk çalışan millerde
+  gerçek emniyet hesaplanandan düşüktür.
 - Rijitlik hesabında yataklar rijit alınır. Gerçek yataklar esnektir; bu yüzden
   gerçek kritik devir hesaplanandan düşük, gerçek sehim daha büyüktür.
 - Kritik devirde jiroskopik etki yoktur ve yalnız ilk üç mod kontrol edilir.
@@ -123,8 +162,8 @@ Testler hesapların seçilen yönteme uyduğunu gösterir; sonuçlar deneyle ya 
 - βk değerlerini kullanıcı girer; program yuvarlatmadan βk hesaplamaz.
 
 **Arayüz**
-- Girdi tablolarında ondalık ayırıcı noktadır (1.5); sonuçlarda virgül kullanılır.
-- Silinen sayı alanı yüklenen değere döner.
+- Ondalık ayırıcı virgül ya da nokta olabilir (7,5 = 7.5); binlik ayırıcı
+  kullanılmaz. "20.000" yazılırsa 20 okunur ve hemen altında uyarı çıkar.
 - Özel rulman kataloğu yalnızca komut satırında kullanılabilir.
 
 ## Yöntem ve varsayımlar
