@@ -8,9 +8,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .calculations import moment_at, torque_at
+from .calculations import axial_at, axial_loads, moment_at, torque_at, worst
+from .elements import element_names
 from .fatigue_tables import TableValue, size_factor, surface_factor
-from .models import FatigueMaterial, NotchSection, ShaftInput, ShaftResult, ShaftStep
+from .models import FatigueMaterial, LoadCase, NotchSection, ShaftInput, ShaftResult, ShaftStep
 
 TAN36 = math.tan(math.radians(36.0))
 ZERO_REL_TOL = 1e-9          # |M| < 1e-9·M_max → M = 0, |T| < 1e-9·T → T = 0
@@ -53,14 +54,22 @@ def torsion_equivalent_stress(torque: float, diameter: float) -> float:
     return math.sqrt(3.0) * 16.0 * abs(torque) / (math.pi * diameter**3)
 
 
-def mean_equivalent_stress(torque: float, diameter: float, torque_ratio: float = 1.0) -> float:
-    """σ_vm = √3·τ_bd, τ_bd = τ(1+R)/2 [Pa]."""
-    return torsion_equivalent_stress(torque, diameter) * ((1.0 + torque_ratio) / 2.0)
+def axial_stress(axial: float, diameter: float) -> float:
+    """σ_ç = 4|N|/(πd²) [Pa]."""
+    return 4.0 * abs(axial) / (math.pi * diameter**2)
 
 
-def amplitude_equivalent_stress(moment: float, torque: float, diameter: float, torque_ratio: float = 1.0) -> float:
-    """σ_vg = √(σ_eg² + 3τ_bg²), τ_bg = τ(1−R)/2 [Pa]."""
-    return math.hypot(bending_stress(moment, diameter),
+def mean_equivalent_stress(torque: float, diameter: float, torque_ratio: float = 1.0,
+                           axial_mean: float = 0.0) -> float:
+    """σ_vm = √(σ_çd² + 3τ_bd²), τ_bd = τ(1+R)/2 [Pa]. axial_mean: ortalama eksenel gerilme σ_çd."""
+    torsion = torsion_equivalent_stress(torque, diameter) * ((1.0 + torque_ratio) / 2.0)
+    return math.hypot(axial_mean, torsion) if axial_mean else torsion
+
+
+def amplitude_equivalent_stress(moment: float, torque: float, diameter: float, torque_ratio: float = 1.0,
+                                axial_amplitude: float = 0.0) -> float:
+    """σ_vg = √((σ_eg + σ_çg)² + 3τ_bg²), τ_bg = τ(1−R)/2 [Pa]. axial_amplitude: σ_çg."""
+    return math.hypot(bending_stress(moment, diameter) + axial_amplitude,
                       torsion_equivalent_stress(torque, diameter) * ((1.0 - torque_ratio) / 2.0))
 
 
@@ -79,7 +88,7 @@ def fatigue_safety(smith: float, b0: float, b1: float, beta_k: float, sigma_ampl
 
 
 def yield_safety(yield_strength: float, sigma_bending: float, sigma_torsion: float) -> float:
-    """S_akma = Re/√(σ_eg² + 3τ²). sigma_torsion = √3·τ tam torkladır; burulma türüne bağlı değildir."""
+    """S_akma = Re/√(σ² + 3τ²); sigma_bending: eğilme ve varsa eksenel gerilmenin toplamı, sigma_torsion = √3·τ."""
     eq = math.hypot(sigma_bending, sigma_torsion)
     return math.inf if eq == 0.0 else yield_strength / eq
 
@@ -92,9 +101,22 @@ def zero_if_negligible(value: float, reference: float) -> float:
 # ------------------------------------------------------------------ kesit değerlendirme
 
 @dataclass(frozen=True)
+class SectionCase:
+    """Kesitin bir yük durumundaki iç kuvvetleri (sıfır toleransı uygulanmış)."""
+    ratio: float             # r
+    moment: float            # bileşke M [N·m]
+    torque: float            # T [N·m]
+    axial: float = 0.0       # N [N], çekme artı
+
+    @property
+    def unloaded(self) -> bool:
+        return self.moment == 0.0 and self.torque == 0.0 and self.axial == 0.0
+
+
+@dataclass(frozen=True)
 class StressState:
     diameter: float
-    sigma_bending: float     # σ_eg
+    sigma_bending: float     # σ_eg, yük durumlarının en büyüğü
     sigma_torsion: float     # √3·τ, tam torkla
     sigma_mean: float        # σ_vm
     sigma_amplitude: float   # σ_vg
@@ -102,6 +124,9 @@ class StressState:
     b0: TableValue
     safety_fatigue: float
     safety_yield: float
+    axial_mean: float = 0.0          # σ_çd
+    axial_amplitude: float = 0.0     # σ_çg
+    yield_case: SectionCase | None = None    # S_akma'yı belirleyen yük durumu
 
     @property
     def safety(self) -> float:
@@ -115,12 +140,33 @@ class StressState:
 
 def evaluate_stress(moment: float, torque: float, diameter: float, beta_k: float, b1: float,
                     material: FatigueMaterial, yield_strength: float, torque_ratio: float = 1.0) -> StressState:
-    s_eg = bending_stress(moment, diameter)
-    s_t = torsion_equivalent_stress(torque, diameter)
-    s_vm = mean_equivalent_stress(torque, diameter, torque_ratio)
-    s_vg = amplitude_equivalent_stress(moment, torque, diameter, torque_ratio)
+    """Eksenel kuvvet olmadan ve kuvvetler torkla değişmeden, tek M ve T ile gerilmeler."""
+    return evaluate_cases((SectionCase(1.0, moment, torque),), diameter, beta_k, b1, material, yield_strength,
+                          torque_ratio)
+
+
+def evaluate_cases(cases: tuple[SectionCase, ...], diameter: float, beta_k: float, b1: float,
+                   material: FatigueMaterial, yield_strength: float, torque_ratio: float = 1.0) -> StressState:
+    """Kesitin gerilmeleri. cases: yük durumları, ilki r = 1; varsa r = R durumu da içindedir.
+
+    Eğilme genliği durumların en büyüğünden, eksenel gerilmenin ortalama ve genliği N₁ ile N_R'den,
+    akma emniyeti en elverişsiz durumdan bulunur.
+    """
+    full = cases[0]
+    other = next((c for c in cases if c.ratio == torque_ratio), full)
+    s_eg = bending_stress(max(c.moment for c in cases), diameter)
+    s_t = torsion_equivalent_stress(full.torque, diameter)
+    s_cd = axial_stress((full.axial + other.axial) / 2.0, diameter)
+    s_cg = axial_stress((full.axial - other.axial) / 2.0, diameter)
+    s_vm = mean_equivalent_stress(full.torque, diameter, torque_ratio, s_cd)
+    s_vg = amplitude_equivalent_stress(max(c.moment for c in cases), full.torque, diameter, torque_ratio, s_cg)
     smith = smith_limit(s_vm, material.fatigue_strength, material.bending_yield)
     b0 = size_factor(diameter)
+
+    def yielding(c: SectionCase) -> float:
+        return yield_safety(yield_strength, bending_stress(c.moment, diameter) + axial_stress(c.axial, diameter),
+                            torsion_equivalent_stress(c.torque, diameter))
+    weakest = worst(cases, lambda c: 1.0 / yielding(c))
     return StressState(
         diameter=diameter,
         sigma_bending=s_eg,
@@ -130,22 +176,25 @@ def evaluate_stress(moment: float, torque: float, diameter: float, beta_k: float
         smith=smith,
         b0=b0,
         safety_fatigue=fatigue_safety(smith, b0.value, b1, beta_k, s_vg),
-        safety_yield=yield_safety(yield_strength, s_eg, s_t),
+        safety_yield=yielding(weakest),
+        axial_mean=s_cd,
+        axial_amplitude=s_cg,
+        yield_case=weakest,
     )
 
 
-def required_diameter(moment: float, torque: float, beta_k: float, b1: float, material: FatigueMaterial,
+def required_diameter(cases: tuple[SectionCase, ...], beta_k: float, b1: float, material: FatigueMaterial,
                       yield_strength: float, target: float, torque_ratio: float = 1.0) -> float | None:
     """S_yorulma ≥ S ve S_akma ≥ S koşullarını birlikte sağlayan en küçük çap [m].
 
     b0 çapla değiştiği için kapalı çözüm yoktur: logaritmik tarama + ikiye bölme.
-    M = T = 0 ise None döner.
+    M = T = N = 0 ise None döner.
     """
-    if moment == 0.0 and torque == 0.0:
+    if all(c.unloaded for c in cases):
         return None
 
     def ok(d: float) -> bool:
-        return evaluate_stress(moment, torque, d, beta_k, b1, material, yield_strength, torque_ratio).safety >= target
+        return evaluate_cases(cases, d, beta_k, b1, material, yield_strength, torque_ratio).safety >= target
 
     n = 400
     ratio = (SEARCH_D_MAX / SEARCH_D_MIN) ** (1.0 / (n - 1))
@@ -191,14 +240,28 @@ def step_transitions(steps: tuple[ShaftStep, ...]) -> list[tuple[float, float, f
 @dataclass(frozen=True)
 class SideResult:
     side: int                    # -1: x⁻, +1: x⁺, 0: iki taraf aynı
-    moment: float                # bileşke M (sıfır toleransı uygulanmış) [N·m]
-    torque: float                # T (sıfır toleransı uygulanmış) [N·m]
+    cases: tuple[SectionCase, ...]   # yük durumları, ilki r = 1
     stress: StressState | None   # yüksüzse None
     required: float | None       # gerekli çap [m]
 
     @property
+    def bending_case(self) -> SectionCase:
+        """Eğilme momenti en büyük olan yük durumu."""
+        return worst(self.cases, lambda c: c.moment)
+
+    @property
+    def moment(self) -> float:
+        """Bileşke M, yük durumlarının en büyüğü [N·m]."""
+        return self.bending_case.moment
+
+    @property
+    def torque(self) -> float:
+        """Tam torktaki T [N·m]."""
+        return self.cases[0].torque
+
+    @property
     def unloaded(self) -> bool:
-        return self.moment == 0.0 and self.torque == 0.0
+        return all(c.unloaded for c in self.cases)
 
     @property
     def safety(self) -> float:
@@ -230,28 +293,36 @@ class FatigueResult:
     table_warnings: tuple[str, ...]
     overall_status: str
     target: float
+    coverage_positions: tuple[float, ...] = ()   # coverage_warnings'teki konumlar
+
+
+def _case_loads(res: ShaftResult, case: LoadCase, inp: ShaftInput, x: float, side: int) -> SectionCase:
+    xa, xb = inp.bearing_a_x, inp.bearing_b_x
+    loads_y = [(f.x, f.fy) for f in case.forces] + [(xa, case.reaction_a.ry), (xb, case.reaction_b.ry)]
+    loads_z = [(f.x, f.fz) for f in case.forces] + [(xa, case.reaction_a.rz), (xb, case.reaction_b.rz)]
+    m = math.hypot(moment_at(x, loads_y, side, [(f.x, f.my) for f in case.forces]),
+                   moment_at(x, loads_z, side, [(f.x, f.mz) for f in case.forces]))
+    return SectionCase(case.ratio, zero_if_negligible(m, res.max_moment),
+                       zero_if_negligible(torque_at(x, side, case.torques), res.torque),
+                       axial_at(x, side, axial_loads(case.forces, case.locating_x)))
+
+
+def section_cases(inp: ShaftInput, res: ShaftResult, x: float) -> list[tuple[int, tuple[SectionCase, ...]]]:
+    """Kesitin (taraf, yük durumları) değerleri; sıfır toleransı uygulanmış.
+
+    T, M ya da N sıçrama yapıyorsa x⁻ ve x⁺ ayrı döner, yapmıyorsa tek kayıt (taraf 0).
+    """
+    left, right = (tuple(_case_loads(res, c, inp, x, side) for c in res.cases) for side in (-1, 1))
+    return [(0, left)] if left == right else [(-1, left), (1, right)]
 
 
 def section_loads(inp: ShaftInput, res: ShaftResult, x: float) -> list[tuple[int, float, float]]:
-    """Kesitteki (taraf, M, T) değerleri; sıfır toleransı uygulanmış.
-
-    M süreklidir; T sıçrama yapıyorsa x⁻ ve x⁺ ayrı döner, yapmıyorsa tek kayıt (taraf 0).
-    """
-    xa, xb = inp.bearing_a_x, inp.bearing_b_x
-    loads_y = [(f.x, f.fy) for f in res.forces] + [(xa, res.reaction_a.ry), (xb, res.reaction_b.ry)]
-    loads_z = [(f.x, f.fz) for f in res.forces] + [(xa, res.reaction_a.rz), (xb, res.reaction_b.rz)]
-
-    m = math.hypot(moment_at(x, loads_y), moment_at(x, loads_z))
-    m = zero_if_negligible(m, res.max_moment)
-    t_left = zero_if_negligible(torque_at(x, -1, res.torques), res.torque)
-    t_right = zero_if_negligible(torque_at(x, 1, res.torques), res.torque)
-    if t_left == t_right:
-        return [(0, m, t_left)]
-    return [(-1, m, t_left), (1, m, t_right)]
+    """Tam torkta (r = 1) kesitin (taraf, M, T) değerleri."""
+    return [(side, cases[0].moment, cases[0].torque) for side, cases in section_cases(inp, res, x)]
 
 
-def coverage_warnings(inp: ShaftInput, res: ShaftResult) -> list[str]:
-    """Kritik kesit listesinde olması gereken ama olmayan konumlar."""
+def coverage_checks(inp: ShaftInput, res: ShaftResult) -> list[tuple[float, str]]:
+    """Kritik kesit listesinde olması gereken ama olmayan konumlar ve uyarı metinleri."""
     assert inp.fatigue is not None
     xs = [s.x for s in inp.fatigue.sections]
 
@@ -269,10 +340,11 @@ def coverage_warnings(inp: ShaftInput, res: ShaftResult) -> list[str]:
     for x, d1, d2 in step_transitions(inp.fatigue.steps):
         checks.append((x, f"Kademe geçişi (x = {mm(x)} mm, Ø{d1 * 1e3:g} → Ø{d2 * 1e3:g} mm)"))
     if inp.fatigue.torque_ratio != 1.0:     # değişken burulmada moment olmayan kesit de yorulur
-        for name, x in (("Dişli", inp.gear.x), ("Kaplin", inp.coupling.x)):
-            if not any(abs(x - known) <= POSITION_TOL for known, _ in checks):
-                checks.append((x, f"{name} yeri (x = {mm(x)} mm, burulma değişken)"))
-    return [f"{text} kritik kesitler listesinde yok." for x, text in checks if not covered(x)]
+        for name, element in zip(element_names(inp), inp.elements):
+            checks.append((element.x, f"{name} yeri (x = {mm(element.x)} mm, burulma değişken)"))
+        checks = [c for i, c in enumerate(checks)       # aynı konum için tek uyarı
+                  if not any(abs(c[0] - known) <= POSITION_TOL for known, _ in checks[:i])]
+    return [(x, f"{text} kritik kesitler listesinde yok.") for x, text in checks if not covered(x)]
 
 
 def analyze_section(inp: ShaftInput, res: ShaftResult, section: NotchSection, b1: float) -> SectionResult:
@@ -282,14 +354,14 @@ def analyze_section(inp: ShaftInput, res: ShaftResult, section: NotchSection, b1
     warnings: list[str] = []
 
     sides: list[SideResult] = []
-    for side, m, t in section_loads(inp, res, section.x):
-        if m == 0.0 and t == 0.0:
-            sides.append(SideResult(side, m, t, None, None))
+    for side, cases in section_cases(inp, res, section.x):
+        if all(c.unloaded for c in cases):
+            sides.append(SideResult(side, cases, None, None))
             continue
-        stress = evaluate_stress(m, t, d, section.beta_k, b1, fat.material, inp.yield_strength, fat.torque_ratio)
-        req = required_diameter(m, t, section.beta_k, b1, fat.material, inp.yield_strength, inp.safety_factor,
+        stress = evaluate_cases(cases, d, section.beta_k, b1, fat.material, inp.yield_strength, fat.torque_ratio)
+        req = required_diameter(cases, section.beta_k, b1, fat.material, inp.yield_strength, inp.safety_factor,
                                 fat.torque_ratio)
-        sides.append(SideResult(side, m, t, stress, req))
+        sides.append(SideResult(side, cases, stress, req))
         if not stress.no_fatigue and stress.smith <= 0.0:
             warnings.append(f"{section.name}: Smith sınırı σ_ed' ≤ 0, kesit yorulmaya karşı yetersiz.")
         if req is not None and size_factor(req).out_of_range:
@@ -333,7 +405,7 @@ def analyze_fatigue(inp: ShaftInput, res: ShaftResult) -> FatigueResult:
     sections = tuple(analyze_section(inp, res, s, b1.value) for s in fat.sections)
     for s in sections:
         table_warnings.extend(s.warnings)
-    cov = tuple(coverage_warnings(inp, res))
+    cov = coverage_checks(inp, res)
 
     overall = STATUS_FAIL if any(s.status == STATUS_FAIL for s in sections) else STATUS_OK
     if cov:
@@ -342,7 +414,8 @@ def analyze_fatigue(inp: ShaftInput, res: ShaftResult) -> FatigueResult:
         pre_diameter=pre_diameter(res.torque, fat.material.shear_allowable),
         b1=b1,
         sections=sections,
-        coverage_warnings=cov,
+        coverage_warnings=tuple(text for _, text in cov),
+        coverage_positions=tuple(x for x, _ in cov),
         table_warnings=tuple(table_warnings),
         overall_status=overall,
         target=inp.safety_factor,

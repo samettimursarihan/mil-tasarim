@@ -68,7 +68,7 @@ def _run(args: argparse.Namespace) -> int:
         for _, p in images:
             print(f"  {p.resolve()}")
     else:
-        print(f"\nDiyagramlar kaydedildi: {images[0][1].resolve()}")
+        print(f"\nDiyagramlar kaydedildi: {', '.join(str(p.resolve()) for _, p in images)}")
 
     if model is not None:
         print(f"STEP modeli: {model.path.resolve()}")

@@ -11,8 +11,10 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
 
+from .elements import element_names  # noqa: E402
 from .fatigue import STATUS_FAIL, FatigueResult, smith_limit  # noqa: E402
 from .models import ShaftInput  # noqa: E402
+from .plotting import tick_text  # noqa: E402
 
 MM = 1e3
 MPA = 1e-6
@@ -31,6 +33,8 @@ def _style(ax) -> None:
     for spine in ("left", "bottom"):
         ax.spines[spine].set_color(TEXT_2)
     ax.tick_params(colors=TEXT_2, labelsize=9)
+    ax.xaxis.set_major_formatter(tick_text)
+    ax.yaxis.set_major_formatter(tick_text)
     ax.xaxis.label.set_color(TEXT)
     ax.yaxis.label.set_color(TEXT)
 
@@ -97,6 +101,24 @@ def _separate_labels(fig, ax, gap: float = 2.0) -> None:
             fig.set_size_inches(w, h * 1.1)
 
 
+def _separate_downwards(fig, ax, labels: list, gap: float = 2.0) -> None:
+    """Üst üste binen alt etiketleri, üstteki yerinde kalacak şekilde aşağı kaydırır (konumlar veri biriminde)."""
+    fig.canvas.draw()
+    scale = ax.transData.inverted().transform([(0, 0), (0, 1)])
+    unit = scale[1][1] - scale[0][1]            # 1 pikselin veri karşılığı
+    placed: list = []
+    for t in sorted(labels, key=lambda t: -t.get_window_extent().y1):
+        box, shift = t.get_window_extent(), 0.0
+        for other in placed:
+            if box.x0 < other.x1 and box.x1 > other.x0 and box.y1 - shift > other.y0 - gap:
+                shift = box.y1 - other.y0 + gap
+        if shift:
+            x, y = t.get_position()
+            t.set_position((x, y - shift * unit))
+            box = t.get_window_extent()
+        placed.append(box)
+
+
 def plot_profile(inp: ShaftInput, fres: FatigueResult, path: str | Path, selection=None,
                  overall: str | None = None) -> Path:
     """Kademeli mil profilini PNG olarak kaydeder."""
@@ -118,28 +140,38 @@ def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None, o
     fat = inp.fatigue
     assert fat is not None
 
-    fig, ax = plt.subplots(figsize=(12, 5.6), constrained_layout=True)
     d_max = max(s.diameter for s in fat.steps) * MM
     x0, x1 = fat.steps[0].start * MM, fat.steps[-1].end * MM
-    keys = {k.spec.location: k for k in selection.keys} if selection is not None else {}
+    tall = 5.6
+    if not inp.basic:       # iki büyük eleman sığsın diye şekil, çizimin oranına göre yükseltilir
+        largest = max([d_max] + [(e.pitch_diameter if e.kind == "gear" else e.diameter) * MM
+                                 for e in inp.elements if e.kind != "coupling"])
+        tall = min(max(12 * (largest + 90) / (x1 - x0 + 30), tall), 11.0)
+    fig, ax = plt.subplots(figsize=(12, tall), constrained_layout=True)
+    below = []              # milin altındaki etiketler
+    keys = {k.spec.element_index: k for k in selection.keys} if selection is not None else {}
 
-    def key_text(loc: str) -> str:
-        k = keys.get(loc)
+    def key_text(index: int) -> str:
+        k = keys.get(index)
         if k is None or k.length is None:
             return ""
         return (f"\ngöbek {_tr(f'{k.spec.hub_width * MM:g}')}, feder "
                 f"{k.size.b * MM:g}×{k.size.h * MM:g}×{k.length * MM:g}")
 
-    # Dişli (taksimat çapı ölçekli) ve kaplin – milin arkasında; göbek genişliği biliniyorsa gerçek
-    gx, gd = inp.gear.x * MM, inp.gear.pitch_diameter * MM
-    gw = keys["gear"].spec.hub_width * MM if "gear" in keys else 20.0
-    ax.add_patch(Rectangle((gx - gw / 2, -gd / 2), gw, gd, facecolor="#f2f2f2", edgecolor=TEXT_2, lw=1, zorder=1))
-    ax.text(gx, -gd / 2 - 3, f"Dişli Ø{gd:g}{key_text('gear')}", ha="center", va="top", fontsize=8.5, color=TEXT_2)
-    cx = inp.coupling.x * MM
-    ch = d_max * 1.6
-    cw = keys["coupling"].spec.hub_width * MM if "coupling" in keys else 24.0
-    ax.add_patch(Rectangle((cx - cw / 2, -ch / 2), cw, ch, facecolor="#f2f2f2", edgecolor=TEXT_2, lw=1, zorder=1))
-    ax.text(cx, -ch / 2 - 3, f"Kaplin{key_text('coupling')}", ha="center", va="top", fontsize=8.5, color=TEXT_2)
+    # Dişli (taksimat çapı) ve kasnak ölçekli, kaplin simgesel; milin arkasında. Göbek genişliği biliniyorsa gerçek
+    gd = 0.0
+    for i, (name, e) in enumerate(zip(element_names(inp), inp.elements)):
+        ex = e.x * MM
+        if e.kind == "coupling":
+            height, text = d_max * 1.6, name
+        else:
+            height = (e.pitch_diameter if e.kind == "gear" else e.diameter) * MM
+            gd, text = max(gd, height), f"{name} Ø{_tr(f'{height:g}')}"
+        width = keys[i].spec.hub_width * MM if i in keys else 24.0 if e.kind == "coupling" else 20.0
+        ax.add_patch(Rectangle((ex - width / 2, -height / 2), width, height, facecolor="#f2f2f2", edgecolor=TEXT_2,
+                               lw=1, zorder=1))
+        below.append(ax.text(ex, -height / 2 - 3, text + key_text(i), ha="center", va="top", fontsize=8.5,
+                             color=TEXT_2))
 
     # Kademeler
     for s in fat.steps:
@@ -169,10 +201,12 @@ def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None, o
                 ax.add_patch(Rectangle((xb - w / 2, y), w, ro - ri, facecolor="#e6e6e6",
                                        edgecolor=TEXT, lw=1, zorder=3))
                 ax.plot([xb], [sign * (ri + ro) / 2], marker="o", ms=5, mfc="white", mec=TEXT, zorder=3.6)
-            ax.text(xb, -ro - 3, f"Yatak {name}\n{s.name}", ha="center", va="top", fontsize=8.5, color=TEXT_2)
+            below.append(ax.text(xb, -ro - 3, f"Yatak {name}\n{s.name}", ha="center", va="top", fontsize=8.5,
+                                 color=TEXT_2))
         else:
             ax.plot([xb], [-d_max / 2 - 5], marker="^", ms=12, color=TEXT_2, zorder=3)
-            ax.text(xb, -d_max / 2 - 12, f"Yatak {name}", ha="center", va="top", fontsize=9, color=TEXT_2)
+            below.append(ax.text(xb, -d_max / 2 - 12, f"Yatak {name}", ha="center", va="top", fontsize=9,
+                                 color=TEXT_2))
 
     # Kritik kesitler: dikey etiket, çizgi etiketin altında biter
     top = max(gd / 2, d_max / 2) + 6
@@ -196,6 +230,8 @@ def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None, o
     title = "Kademeli mil profili, rulmanlar ve federler" if selection is not None else \
         "Kademeli mil profili ve kritik kesitler"
     ax.set_title(f"{title}  ·  genel sonuç: {overall}", loc="left", fontsize=11, color=TEXT)
+    if not inp.basic:
+        _separate_downwards(fig, ax, below)
     _fit_labels_vertically(fig, ax)
     return fig, ax
 
@@ -297,6 +333,8 @@ def build_smith_figure(inp: ShaftInput, fres: FatigueResult):
     ax_zoom.set_title("Kesitler (yakınlaştırılmış)  ·  çubuk: σ_m ± βk·σ_vg/(b0·b1)\n"
                       "mavi alan: sürekli mukavemet bölgesi; çubuk içinde kalmalı",
                       loc="left", fontsize=10, color=TEXT)
+    if any(xm != m for _, _, xm, _, m in bars_draw):
+        fig.supxlabel("Üst üste binen çubuklar yana kaydırılmıştır.", fontsize=9, color=TEXT_2)
     if bars:
         _separate_labels(fig, ax_zoom)
         lo, hi = ax_zoom.get_ylim()

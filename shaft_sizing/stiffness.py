@@ -2,22 +2,28 @@
 
 Mil, kayma şekil değişimini ve kesitlerin dönme eylemsizliğini içeren Timoshenko kiriş elemanlarıyla
 modellenir; kayma etkisi kapatılırsa basit kiriş teorisi (Euler-Bernoulli) kullanılır. Yataklar rijit
-basit mesnettir. Sehim, dişli kuvvetinin (Ft ve Fr bileşkesi) yönünde artıdır; eğim θ kesitin dönmesidir.
+basit mesnettir. Eğim θ kesitin dönmesidir.
+
+Bütün kuvvetler tek düzlemdeyse sehim ve eğim o düzlemde işaretli verilir (artı: ilk kuvvetin yönü). Değilse
+düşey ve yatay düzlem ayrı çözülür, sonuçlar bileşkenin büyüklüğüdür. Her yük durumu ayrı çözülür; raporlanan
+ve sınırla karşılaştırılan değer durumların en büyüğüdür.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import NamedTuple
 
 import numpy as np
 
 from .assembly import GEOM_TOL, mm, num_mm, sorted_steps
 from .cad_checks import KIND_WARNING, Notice
+from .calculations import worst
+from .elements import element_names
 from .fatigue import MISSING_SUFFIX, STATUS_FAIL
-from .models import ShaftInput, ShaftResult, ShaftStep
+from .models import PointForce, ShaftInput, ShaftResult, ShaftStep
 from .selection import STATUS_OK
 
 MIN_ELEMENTS = 120       # en büyük eleman boyu = mil boyu / MIN_ELEMENTS
@@ -25,6 +31,8 @@ MODE_COUNT = 3
 BANDWIDTH = 3            # bir serbestlik en çok 3 sıra ötedekine bağlıdır (komşu düğümün eğimi)
 NOT_COMPUTED = "rijitlik hesaplanmadı"
 LIMIT_TOL = 1e-9         # sınır karşılaştırmalarında bağıl tolerans
+PLANE_TOL = 1e-9         # iki vektör arasındaki açının sinüsü bundan küçükse aynı düzlemdedirler
+SAMPLES = 17             # bileşke eğrinin en büyüğü aranırken eleman başına örnek sayısı
 RPM = 60.0 / (2.0 * math.pi)
 
 
@@ -88,6 +96,7 @@ class Beam:
 class Peak(NamedTuple):
     x: float
     value: float
+    ratio: float = 1.0           # hangi yük durumu (r = T/T_max)
 
 
 def make_nodes(points: list[float], max_length: float) -> np.ndarray:
@@ -183,11 +192,17 @@ def solve_lower(lower: np.ndarray, rhs: np.ndarray) -> np.ndarray:
     return x
 
 
-def solve_deflection(beam: Beam, loads: list[tuple[float, float]]) -> tuple[np.ndarray, np.ndarray]:
-    """K·u = F, K = L·Lᵀ; düğümlerdeki sehim [m] ve eğim [rad]."""
+def solve_deflection(beam: Beam, loads: Sequence[tuple[float, float]],
+                     couples: Sequence[tuple[float, float]] = ()) -> tuple[np.ndarray, np.ndarray]:
+    """K·u = F, K = L·Lᵀ; düğümlerdeki sehim [m] ve eğim [rad].
+
+    couples: (konum, ΔM) çiftleri; ΔM eğilme momentindeki sıçramadır, dönme serbestliğine −ΔM olarak girer.
+    """
     force = np.zeros(len(beam.stiffness))
     for position, value in loads:
         force[2 * beam.node(position)] += value
+    for position, value in couples:
+        force[2 * beam.node(position) + 1] -= value
     u = np.zeros_like(force)
     lower = np.linalg.cholesky(beam.stiffness[np.ix_(beam.free, beam.free)])
     half = solve_lower(lower, force[beam.free])
@@ -253,6 +268,136 @@ def peaks(beam: Beam, y: np.ndarray, slope: np.ndarray, start: float, end: float
     return best[0], best[1]
 
 
+def resultant_peaks(beam: Beam, parts: Sequence[tuple[np.ndarray, np.ndarray]], start: float,
+                    end: float) -> tuple[Peak, Peak]:
+    """[start, end] aralığında iki düzlemdeki sehmin ve eğimin bileşkesi en çok nerede, ne kadar?
+
+    Bileşke polinom değildir: elemanlar örneklenir, en büyüğe yakın örneklerin çevresi altın oranla daraltılır.
+    """
+    inside = [i for i, (a, b) in enumerate(zip(beam.x, beam.x[1:])) if b > start + GEOM_TOL and a < end - GEOM_TOL]
+    if not inside:
+        return Peak(start, 0.0), Peak(start, 0.0)
+    curves = [[element_curves(beam, y, slope, i) for y, slope in parts] for i in inside]
+    u = np.linspace(0.0, 1.0, SAMPLES)
+    result = []
+    for j in range(2):
+        def size(row, t):
+            return np.sqrt(sum(evaluate(plane[j], t) ** 2 for plane in curves[row]))
+        sampled = np.array([size(row, u) for row in range(len(inside))])
+        top, best = float(sampled.max()), Peak(start, 0.0)
+        if top == 0.0:
+            result.append(best)
+            continue
+        for row in np.nonzero(sampled.max(axis=1) >= 0.98 * top)[0]:
+            k = int(np.argmax(sampled[row]))
+            low, high = u[max(k - 1, 0)], u[min(k + 1, SAMPLES - 1)]
+            place = golden_maximum(lambda t, row=row: size(row, t), low, high)
+            a, b = beam.x[inside[row]], beam.x[inside[row] + 1]
+            for t in (u[k], place):
+                value = float(size(row, t))
+                if value > best.value:
+                    best = Peak(float(a + t * (b - a)), value)
+        result.append(best)
+    return result[0], result[1]
+
+
+def golden_maximum(f, low: float, high: float) -> float:
+    """Tek tepeli f'nin [low, high] aralığında en büyük olduğu yer."""
+    g = (math.sqrt(5.0) - 1.0) / 2.0
+    c, d = high - g * (high - low), low + g * (high - low)
+    fc, fd = f(c), f(d)
+    while high - low > 1e-9:
+        if fc >= fd:
+            high, d, fd = d, c, fc
+            c = high - g * (high - low)
+            fc = f(c)
+        else:
+            low, c, fc = c, d, fd
+            d = low + g * (high - low)
+            fd = f(d)
+    return (low + high) / 2.0
+
+
+# --------------------------------------------------------------------------- yük durumları
+
+def plane_direction(forces: Sequence[PointForce]) -> tuple[float, float] | None:
+    """Mile dik bütün kuvvetler ve ΔM'ler aynı düzlemdeyse ilk kuvvetin birim vektörü (y, z), değilse None."""
+    vectors = [(f.fy, f.fz) for f in forces] + [(f.my, f.mz) for f in forces]
+    vectors = [v for v in vectors if v != (0.0, 0.0)]
+    if not vectors:
+        return 1.0, 0.0
+    size = math.hypot(*vectors[0])
+    uy, uz = vectors[0][0] / size, vectors[0][1] / size
+    if any(abs(vy * uz - vz * uy) > PLANE_TOL * math.hypot(vy, vz) for vy, vz in vectors):
+        return None
+    return uy, uz
+
+
+@dataclass(frozen=True)
+class CaseBending:
+    """Bir yük durumunun sehim ve eğimi. İki düzlemde değerler bileşkenin büyüklüğüdür."""
+    ratio: float                 # r
+    beam: Beam
+    parts: tuple[tuple[np.ndarray, np.ndarray], ...]     # düğümlerde (sehim, eğim); tek düzlemde bir çift,
+    #                                                      iki düzlemde (düşey, yatay) iki çift
+    direction: tuple[float, float] | None    # tek düzlemde artı yön (y, z)
+    y_elements: tuple[Peak, Peak]
+    y_left: Peak                 # A yatağının solunda, yataklar arasında ve B'nin sağında en büyük sehim
+    y_span: Peak
+    y_right: Peak
+    slope_a: Peak
+    slope_b: Peak
+    slope_max: Peak
+
+    def components(self, quantity: int, x: float) -> tuple[float, ...]:
+        """x düğümünde sehmin (0) ya da eğimin (1) bileşenleri."""
+        node = self.beam.node(x)
+        return tuple(float(part[quantity][node]) for part in self.parts)
+
+    def deflection_at(self, x: float) -> tuple[float, ...]:
+        """Sehmin bileşenleri; x düğüm olmak zorunda değil."""
+        i = min(max(int(np.searchsorted(self.beam.x, x)) - 1, 0), len(self.beam.x) - 2)
+        u = (x - self.beam.x[i]) / (self.beam.x[i + 1] - self.beam.x[i])
+        return tuple(float(evaluate(element_curves(self.beam, *part, i)[0], u)) for part in self.parts)
+
+    @property
+    def y_max(self) -> Peak:
+        return max((self.y_span, self.y_left, self.y_right), key=lambda p: abs(p.value))
+
+
+def solve_case(beam: Beam, ratio: float, forces: Sequence[PointForce], direction: tuple[float, float] | None,
+               bearings: tuple[float, float], elements: tuple[float, float]) -> CaseBending:
+    """direction: tek düzlemli çözümde artı yön; None ise düşey ve yatay düzlem ayrı çözülür."""
+    if direction is None:
+        parts = tuple(solve_deflection(beam, [(f.x, getattr(f, force)) for f in forces],
+                                       [(f.x, getattr(f, couple)) for f in forces])
+                      for force, couple in (("fy", "my"), ("fz", "mz")))
+    else:
+        def signed(a: float, b: float) -> float:
+            return math.copysign(math.hypot(a, b), a * direction[0] + b * direction[1])
+        parts = (solve_deflection(beam, [(f.x, signed(f.fy, f.fz)) for f in forces],
+                                  [(f.x, signed(f.my, f.mz)) for f in forces]),)
+
+    def between(start: float, end: float) -> tuple[Peak, Peak]:
+        found = peaks(beam, *parts[0], start, end) if len(parts) == 1 else resultant_peaks(beam, parts, start, end)
+        return tuple(p._replace(ratio=ratio) for p in found)
+
+    def at(quantity: int, x: float) -> Peak:
+        values = [float(part[quantity][beam.node(x)]) for part in parts]
+        return Peak(x, values[0] if len(values) == 1 else math.hypot(*values), ratio)
+
+    xa, xb = bearings
+    start, end = float(beam.x[0]), float(beam.x[-1])
+    _, slope_max = between(start, end)
+    # Yüksüz uç doğru kalır, eğim orada değişmez; en büyük eğim yatakta ya da elemanda başlıyorsa o konum yazılır.
+    for x in (xa, xb, *elements):
+        if abs(at(1, x).value) >= abs(slope_max.value) * (1 - 1e-6):
+            slope_max = at(1, x)
+            break
+    return CaseBending(ratio, beam, parts, direction, tuple(at(0, x) for x in elements),
+                       between(start, xa)[0], between(xa, xb)[0], between(xb, end)[0], at(1, xa), at(1, xb), slope_max)
+
+
 # --------------------------------------------------------------------------- sonuç
 
 @dataclass(frozen=True)
@@ -279,78 +424,102 @@ class TwistSegment:
         return self.rate * (self.end - self.start)
 
 
-class Bending(NamedTuple):
-    """Bir kiriş modelinin sehim ve titreşim çözümü."""
-    beam: Beam
-    y: np.ndarray                # düğümlerde sehim [m]
-    slope: np.ndarray            # düğümlerde kesit dönmesi [rad]
-    y_left: Peak                 # A yatağının solunda, yataklar arasında ve B'nin sağında en büyük sehim
-    y_span: Peak
-    y_right: Peak
-    frequencies: list[float]     # [rad/s]
-
-    @property
-    def y_max(self) -> Peak:
-        return max((self.y_span, self.y_left, self.y_right), key=lambda p: abs(p.value))
-
-
 class SimpleBeam(NamedTuple):
     """Karşılaştırma için basit kiriş teorisinin sonuçları."""
-    y_gear: float
+    y_gear: float                # karşılaştırılan elemanda sehim
     y_max: Peak
     first_speed: float           # n_kr1 [d/dk]
 
 
 @dataclass(frozen=True)
 class StiffnessResult:
-    bending: Bending
+    beam: Beam
+    cases: tuple[CaseBending, ...]   # yük durumları, ilki r = 1
     simple: SimpleBeam | None    # kayma etkisi kapalıysa None
-    load: float                  # dişli kuvveti [N]
+    load: float                  # ilk kuvvetin büyüklüğü [N]
     span: float                  # yataklar arası l [m]
-    y_gear: float
-    y_coupling: float
-    slope_a: float
-    slope_b: float
-    slope_max: Peak
     deflection_limit: float      # [m]
     slope_limit: float           # [rad]
     speed: float                 # n [d/dk]
     critical: tuple[CriticalSpeed, ...]
     zone: tuple[float, float]
-    hand_stiffness: float        # c = F/y [N/m]
-    hand_speed: float | None     # yalnız dişli kütlesiyle n_kr [d/dk]; kütle 0 ise None
+    hand_index: int | None       # el kontrolünün yapıldığı eleman (0, 1); dişli ve kasnak yoksa None
+    hand_stiffness: float | None # c = 1/δ₁₁: o noktadaki birim kuvvetin aynı noktadaki sehmi [N/m]
+    hand_speed: float | None     # yalnız o elemanın kütlesiyle n_kr [d/dk]; kütle 0 ise None
     twist: tuple[TwistSegment, ...]
     twist_limit: float           # [rad/m]
     twist_diameter: float        # sınırı sağlayan düz mil çapı [m]
+    names: tuple[str, str]       # elemanların adları
+    kinds: tuple[str, str]
     places: tuple[tuple[str, float], ...]   # (ad, konum)
 
     @property
-    def beam(self) -> Beam:
-        return self.bending.beam
+    def two_planes(self) -> bool:
+        """Kuvvetler tek düzlemde değil: değerler bileşkenin büyüklüğü."""
+        return len(self.cases[0].parts) > 1
+
+    def _worst(self, name: str) -> Peak:
+        """Yük durumlarının mutlak değerce en büyüğü."""
+        return worst([getattr(c, name) for c in self.cases], lambda p: abs(p.value))
 
     @property
-    def y(self) -> np.ndarray:
-        return self.bending.y
+    def y_elements(self) -> tuple[Peak, Peak]:
+        return tuple(worst([c.y_elements[i] for c in self.cases], lambda p: abs(p.value)) for i in (0, 1))
 
     @property
-    def slope(self) -> np.ndarray:
-        return self.bending.slope
+    def main_index(self) -> int:
+        """İlk dişli ya da kasnak; ikisi de yoksa ilk eleman."""
+        return next((i for i, k in enumerate(self.kinds) if k != "coupling"), 0)
+
+    @property
+    def y_gear(self) -> float:
+        """İlk dişlideki sehim; dişli yoksa ilk elemandaki."""
+        return self.y_elements[self.kinds.index("gear") if "gear" in self.kinds else 0].value
+
+    @property
+    def y_coupling(self) -> float:
+        """İlk kaplindeki sehim; kaplin yoksa ikinci elemandaki."""
+        return self.y_elements[self.kinds.index("coupling") if "coupling" in self.kinds else 1].value
 
     @property
     def y_left(self) -> Peak:
-        return self.bending.y_left
+        return self._worst("y_left")
 
     @property
     def y_span(self) -> Peak:
-        return self.bending.y_span
+        return self._worst("y_span")
 
     @property
     def y_right(self) -> Peak:
-        return self.bending.y_right
+        return self._worst("y_right")
 
     @property
     def y_max(self) -> Peak:
-        return self.bending.y_max
+        return max((self.y_span, self.y_left, self.y_right), key=lambda p: abs(p.value))
+
+    @property
+    def at_a(self) -> Peak:
+        """A yatağında eğim."""
+        return self._worst("slope_a")
+
+    @property
+    def at_b(self) -> Peak:
+        return self._worst("slope_b")
+
+    @property
+    def slope_a(self) -> float:
+        return self.at_a.value
+
+    @property
+    def slope_b(self) -> float:
+        return self.at_b.value
+
+    @property
+    def slope_max(self) -> Peak:
+        return self._worst("slope_max")
+
+    def case(self, ratio: float) -> CaseBending:
+        return next(c for c in self.cases if c.ratio == ratio)
 
     @property
     def angle(self) -> float:
@@ -401,15 +570,17 @@ class StiffnessResult:
             if exceeds(p.value, self.deflection_limit):
                 name = self.place(p.x)
                 where = name if name.startswith("x =") else f"{name}, x = {mm(p.x)} mm"
+                where += ratio_text(p.ratio)
                 result.append(f"Rijitlik: {title} sehim {tr(abs(p.value) * 1e3, 4)} mm ({where}), "
                               f"{y_limit}; sınırın {tr(abs(p.value) / self.deflection_limit, 2)} katı")
-        slopes = [("A yatağında", self.slope_a), ("B yatağında", self.slope_b)]
-        if abs(self.slope_max.value) > max(abs(v) for _, v in slopes) * (1 + 1e-6):
-            slopes.append((f"x = {mm(self.slope_max.x)} mm'de", self.slope_max.value))
-        for title, value in slopes:
-            if exceeds(value, self.slope_limit):
-                result.append(f"Rijitlik: {title} eğim {sci(abs(value))} rad, sınır {tr_g(self.slope_limit)} rad; "
-                              f"sınırın {tr(abs(value) / self.slope_limit, 2)} katı")
+        slopes = [("A yatağında", self.at_a), ("B yatağında", self.at_b)]
+        if abs(self.slope_max.value) > max(abs(p.value) for _, p in slopes) * (1 + 1e-6):
+            slopes.append((f"x = {mm(self.slope_max.x)} mm'de", self.slope_max))
+        for title, p in slopes:
+            if exceeds(p.value, self.slope_limit):
+                result.append(f"Rijitlik: {title} eğim {sci(abs(p.value))} rad{ratio_text(p.ratio)}, "
+                              f"sınır {tr_g(self.slope_limit)} rad; "
+                              f"sınırın {tr(abs(p.value) / self.slope_limit, 2)} katı")
         for c in self.critical:
             if c.in_zone:
                 result.append(f"Rijitlik: devir n = {tr_int(self.speed)} d/dk, {c.mode}. kritik devrin "
@@ -445,6 +616,11 @@ class StiffnessResult:
         return tuple(result)
 
 
+def ratio_text(ratio: float) -> str:
+    """Tam tork dışındaki yük durumunun adı: ', r = −1'; r = 1 ise boş."""
+    return "" if ratio == 1 else f", r = {tr_g(ratio)}".replace("-", "−")
+
+
 def exceeds(value: float, limit: float) -> bool:
     return abs(value) > limit * (1 + LIMIT_TOL)
 
@@ -460,64 +636,64 @@ def twist_segments(steps: tuple[ShaftStep, ...], x1: float, x2: float, torque: f
     return tuple(result)
 
 
-def solve_bending(inp: ShaftInput, load: float, shear: bool, max_length: float | None = None) -> Bending:
-    """Sehim ve doğal frekanslar. shear False ise basit kiriş teorisi."""
+def solve_bending(inp: ShaftInput, res: ShaftResult, shear: bool,
+                  max_length: float | None = None) -> tuple[Beam, tuple[CaseBending, ...], list[float]]:
+    """Kiriş modeli, yük durumlarının sehimleri ve doğal frekanslar. shear False ise basit kiriş teorisi."""
     st, fat = inp.stiffness, inp.fatigue
-    xa, xb, xg, xc = inp.bearing_a_x, inp.bearing_b_x, inp.gear.x, inp.coupling.x
-    beam = build_beam(fat.steps, (xa, xb), [xg, xc], st.e_modulus, st.density,
-                      [(xg, st.gear_mass), (xc, st.coupling_mass)], max_length, st.g_modulus if shear else None)
-    y, slope = solve_deflection(beam, [(xg, load)])
-    borders = (float(beam.x[0]), xa, xb, float(beam.x[-1]))
-    parts = (peaks(beam, y, slope, a, b)[0] for a, b in zip(borders, borders[1:]))
-    return Bending(beam, y, slope, *parts, natural_frequencies(beam))
+    bearings, elements = (inp.bearing_a_x, inp.bearing_b_x), tuple(e.x for e in inp.elements)
+    beam = build_beam(fat.steps, bearings, [*elements, *(e.x for e in inp.extra_loads)], st.e_modulus, st.density,
+                      list(zip(elements, st.masses)), max_length, st.g_modulus if shear else None)
+    directions = [plane_direction(c.forces) for c in res.cases]
+    if None in directions:          # durumlardan biri bile iki düzlemliyse hepsi bileşenleriyle çözülür
+        directions = [None] * len(directions)
+    cases = tuple(solve_case(beam, c.ratio, c.forces, d, bearings, elements) for c, d in zip(res.cases, directions))
+    return beam, cases, natural_frequencies(beam)
 
 
 def analyze_stiffness(inp: ShaftInput, res: ShaftResult, max_length: float | None = None) -> StiffnessResult:
     st, fat = inp.stiffness, inp.fatigue
     if st is None or fat is None:
         raise ValueError("Rijitlik hesabı için 'stiffness' bloğu ve 'fatigue.steps' (kademeler) gerekli.")
-    xa, xb, xg, xc = inp.bearing_a_x, inp.bearing_b_x, inp.gear.x, inp.coupling.x
-    load = math.hypot(res.tangential_force, res.radial_force)
-    bending = solve_bending(inp, load, st.shear_deformation, max_length)
-    beam, y, slope = bending.beam, bending.y, bending.slope
-    start, end = float(beam.x[0]), float(beam.x[-1])
-    simple = None
-    if st.shear_deformation:
-        other = solve_bending(inp, load, False, max_length)
-        simple = SimpleBeam(float(other.y[other.beam.node(xg)]), other.y_max, other.frequencies[0] * RPM)
-
-    _, slope_max = peaks(beam, y, slope, start, end)
-    slope_a, slope_b = float(slope[beam.node(xa)]), float(slope[beam.node(xb)])
-    # Yüksüz uç doğru kalır, eğim orada değişmez; en büyük eğim yatakta ya da dişlide başlıyorsa o konum yazılır.
-    for x, value in ((xa, slope_a), (xb, slope_b), (xg, float(slope[beam.node(xg)]))):
-        if abs(value) >= abs(slope_max.value) * (1 - 1e-6):
-            slope_max = Peak(x, value)
-            break
+    xa, xb = inp.bearing_a_x, inp.bearing_b_x
+    (x1, x2), kinds, names = (e.x for e in inp.elements), tuple(e.kind for e in inp.elements), element_names(inp)
+    beam, cases, frequencies = solve_bending(inp, res, st.shear_deformation, max_length)
 
     speed = inp.omega * RPM
     low, high = st.critical_low, st.critical_high
     critical = []
-    for mode, omega in enumerate(bending.frequencies, start=1):
+    for mode, omega in enumerate(frequencies, start=1):
         ratio = inp.omega / omega
         in_zone = low * (1 - LIMIT_TOL) <= ratio <= high * (1 + LIMIT_TOL)
         critical.append(CriticalSpeed(mode, omega * RPM, ratio, in_zone))
 
-    y_gear = float(y[beam.node(xg)])
-    hand_stiffness = load / y_gear
+    # El kontrolü: kütlesi 0 olmayan ilk dişli ya da kasnak
+    loaded = [i for i, k in enumerate(kinds) if k != "coupling"]
+    hand_index = next((i for i in loaded if st.masses[i] > 0), loaded[0] if loaded else None)
+    hand_stiffness = hand_speed = None
+    if hand_index is not None:
+        x, mass = inp.elements[hand_index].x, st.masses[hand_index]
+        hand_stiffness = 1 / float(solve_deflection(beam, [(x, 1.0)])[0][beam.node(x)])
+        hand_speed = math.sqrt(hand_stiffness / mass) * RPM if mass > 0 else None
+
+    first = next((f for f in res.forces if f.fy or f.fz), None)
     torque = res.torque
-    return StiffnessResult(
-        bending=bending, simple=simple, load=load, span=xb - xa,
-        y_gear=y_gear, y_coupling=float(y[beam.node(xc)]),
-        slope_a=slope_a, slope_b=slope_b, slope_max=slope_max,
+    result = StiffnessResult(
+        beam=beam, cases=cases, simple=None, load=math.hypot(first.fy, first.fz) if first else 0.0, span=xb - xa,
         deflection_limit=st.deflection_ratio * (xb - xa), slope_limit=st.slope_limit,
         speed=speed, critical=tuple(critical), zone=(low, high),
-        hand_stiffness=hand_stiffness,
-        hand_speed=math.sqrt(hand_stiffness / st.gear_mass) * RPM if st.gear_mass > 0 else None,
-        twist=twist_segments(fat.steps, xg, xc, torque, st.g_modulus), twist_limit=st.twist_limit,
+        hand_index=hand_index, hand_stiffness=hand_stiffness, hand_speed=hand_speed,
+        twist=twist_segments(fat.steps, x1, x2, torque, st.g_modulus), twist_limit=st.twist_limit,
         twist_diameter=(32 * torque / (math.pi * st.g_modulus * st.twist_limit)) ** 0.25,
-        places=(("A yatağı", xa), ("B yatağı", xb), ("dişli", xg), ("kaplin", xc), ("sol uç", start),
-                ("sağ uç", end)),
+        names=names, kinds=kinds,
+        places=(("A yatağı", xa), ("B yatağı", xb), (names[0].lower(), x1), (names[1].lower(), x2),
+                ("sol uç", float(beam.x[0])), ("sağ uç", float(beam.x[-1]))),
     )
+    if st.shear_deformation:
+        _, other_cases, other_frequencies = solve_bending(inp, res, False, max_length)
+        other = replace(result, cases=other_cases)
+        simple = SimpleBeam(other.y_elements[result.main_index].value, other.y_max, other_frequencies[0] * RPM)
+        result = replace(result, simple=simple)
+    return result
 
 
 def mark_not_computed(overall: str) -> str:

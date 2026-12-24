@@ -3,20 +3,54 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import ClassVar
 
 import numpy as np
+
+# Eksenler: x mil boyunca sağa, y yukarı, z mile sol uçtan bakınca sağa. Açılar sol uçtan bakınca
+# yukarıdan başlar ve saat yönünde artar: 0 üst, 90° sağ, 180° alt, 270° sol.
 
 
 @dataclass(frozen=True)
 class GearInput:
     x: float                 # konum [m]
     pitch_diameter: float    # taksimat çapı [m]
-    pressure_angle: float    # kavrama açısı [rad]
+    pressure_angle: float    # kavrama açısı [rad]; helis dişlide normal kesitteki açı α_n
+    helix_angle: float = 0.0     # β [rad]; 0: düz dişli
+    hand: str = "right"          # helis yönü: 'right' | 'left'
+    mesh_angle: float = 0.0      # karşı dişlinin dokunduğu yer θ [rad]
+
+    kind: ClassVar[str] = "gear"
+
+
+@dataclass(frozen=True)
+class PulleyInput:
+    x: float                 # konum [m]
+    diameter: float          # [m]
+    force_factor: float      # k = (S1 + S2)/(S1 − S2)
+    pull_angle: float = 0.0  # kayışın mili çektiği yön ψ [rad]
+
+    kind: ClassVar[str] = "pulley"
 
 
 @dataclass(frozen=True)
 class CouplingInput:
     x: float                 # konum [m]
+
+    kind: ClassVar[str] = "coupling"
+
+
+ElementInput = GearInput | PulleyInput | CouplingInput
+
+
+@dataclass(frozen=True)
+class ExtraLoadInput:
+    """Mil ekseninde etkiyen ek kuvvet [N]: fy yukarı, fz sağa (sol uçtan bakınca), fa mil boyunca sağa artı."""
+    name: str
+    x: float                 # [m]
+    fy: float = 0.0
+    fz: float = 0.0
+    fa: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -62,6 +96,7 @@ class BearingSpec:
     width: float                 # B [m]
     dynamic_load: float          # C [N]
     static_load: float           # C0 [N]
+    f0: float | None = None      # bileşik yük katsayısı; yalnız eksenel yük varsa gerekir
 
 
 @dataclass(frozen=True)
@@ -74,12 +109,16 @@ class BearingDesignInput:
 @dataclass(frozen=True)
 class KeyInput:
     name: str
-    location: str                # 'gear' | 'coupling'
+    location: str | int          # elemanın sırası 1 | 2; eski biçimde 'gear' (1) | 'coupling' (2)
     hub_width: float             # göbek genişliği [m]
     form: str                    # 'A' | 'B'
     p_shaft_allow: float         # [Pa]
     p_hub_allow: float           # [Pa]
     tau_allow: float             # [Pa]
+
+    @property
+    def element_index(self) -> int:
+        return {"gear": 0, "coupling": 1, 1: 0, 2: 1}[self.location]
 
 
 @dataclass(frozen=True)
@@ -101,8 +140,7 @@ class CadInput:
 
 @dataclass(frozen=True)
 class StiffnessInput:
-    gear_mass: float                 # dişli kütlesi [kg]
-    coupling_mass: float             # kaplin kütlesi [kg]
+    masses: tuple[float, float]      # elemanların kütleleri [kg]
     e_modulus: float = 210e9         # [Pa]
     g_modulus: float = 81e9          # [Pa]
     density: float = 7850.0          # [kg/m³]
@@ -121,8 +159,7 @@ class ShaftInput:
     omega: float             # açısal hız [rad/s]
     bearing_a_x: float       # [m]
     bearing_b_x: float       # [m]
-    gear: GearInput
-    coupling: CouplingInput
+    elements: tuple[ElementInput, ElementInput]
     yield_strength: float    # Re [Pa]
     safety_factor: float     # S [-]
     fatigue: FatigueInput | None = None   # 2. aşama (isteğe bağlı)
@@ -131,15 +168,56 @@ class ShaftInput:
     cad: CadInput | None = None                        # 4. aşama (isteğe bağlı)
     stiffness: StiffnessInput | None = None            # 5. aşama (isteğe bağlı)
     bearings_swapped: bool = False                     # girdide A yatağı B'nin sağındaydı
+    rotation: int = 1        # sol uçtan bakınca dönüş: +1 saat yönü, −1 tersi
+    power_input: int = 2     # gücü mile veren eleman: 1 | 2
+    locating: str = "A"      # eksenel kuvveti alan sabit yatak (yataklar sıralandıktan sonraki adı)
+    extra_loads: tuple[ExtraLoadInput, ...] = ()
+
+    def _first(self, kind: str) -> ElementInput | None:
+        return next((e for e in self.elements if e.kind == kind), None)
+
+    @property
+    def gear(self) -> GearInput | None:
+        """İlk dişli; dişli yoksa None."""
+        return self._first("gear")
+
+    @property
+    def coupling(self) -> CouplingInput | None:
+        """İlk kaplin; kaplin yoksa None."""
+        return self._first("coupling")
+
+    @property
+    def torque_ratio(self) -> float:
+        return self.fatigue.torque_ratio if self.fatigue is not None else 1.0
+
+    @property
+    def locating_x(self) -> float:
+        return self.bearing_a_x if self.locating == "A" else self.bearing_b_x
+
+    @property
+    def basic(self) -> bool:
+        """Temel düzen: 1. eleman düz dişli (kavrama yeri 0), 2. eleman kaplin, saat yönü, gücü 2. eleman verir,
+        sabit yatak seçilmemiş, ek kuvvet yok. Bu düzende rapor ve grafikler sade kalır."""
+        first, second = self.elements
+        return (first.kind == "gear" and second.kind == "coupling" and first.helix_angle == 0
+                and first.mesh_angle == 0 and self.rotation == 1 and self.power_input == 2
+                and self.locating == ("B" if self.bearings_swapped else "A") and not self.extra_loads)
 
 
 @dataclass(frozen=True)
 class PointForce:
-    """Mile dik tekil kuvvet. fy: düşey düzlem, fz: yatay düzlem [N]."""
+    """Tekil kuvvet [N]. fy: düşey düzlem, fz: yatay düzlem, fx: eksenel (sağa artı).
+
+    my, mz: eksenel kuvvetin eksenden kaçık etkimesinden, düşey ve yatay düzlemdeki eğilme momentinde
+    x noktasında oluşan sıçrama ΔM [N·m]: M(x⁺) = M(x⁻) + ΔM.
+    """
     x: float
     fy: float
     fz: float
     label: str
+    fx: float = 0.0
+    my: float = 0.0
+    mz: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -176,6 +254,7 @@ class Distributions:
     moment_y: np.ndarray     # düşey düzlemdeki kuvvetlerin oluşturduğu moment
     moment_z: np.ndarray     # yatay düzlemdeki kuvvetlerin oluşturduğu moment
     torque: np.ndarray
+    axial: np.ndarray        # iç eksenel kuvvet N, çekme artı
 
     @property
     def moment_resultant(self) -> np.ndarray:
@@ -188,20 +267,79 @@ class CriticalSection:
     side: int                # -1: x⁻, +1: x⁺, 0: sürekli nokta
     moment: float            # bileşke eğilme momenti [N·m]
     torque: float            # iç tork [N·m]
-    equivalent: float        # sqrt(4M² + 3T²) [N·m]
+    equivalent: float        # sqrt(4M² + 3T²) [N·m]; N ≠ 0 ise M yerine M + |N|·d/8
+    axial: float = 0.0       # N [N]
+    ratio: float = 1.0       # hangi yük durumu
 
 
 @dataclass(frozen=True)
-class ShaftResult:
-    torque: float
-    tangential_force: float
-    radial_force: float
+class LoadCase:
+    """r = T/T_max oranındaki yük durumu; bütün kuvvetler, tepkiler ve dağılımlar."""
+    ratio: float
     forces: list[PointForce]
     torques: list[PointTorque]
     reaction_a: Reactions
     reaction_b: Reactions
+    locating_x: float        # eksenel kuvveti alan yatağın konumu [m]
+    axial_reaction: float    # o yatağın eksenel tepkisi −ΣFx [N]
     distributions: Distributions
     max_moment: float
     max_moment_x: float
+    max_moment_side: int
+
+
+@dataclass(frozen=True)
+class ElementForces:
+    """Bir elemanın iletilen en büyük torktaki kuvvetleri [N]; kaplinde hepsi 0."""
+    tangential: float = 0.0  # Ft
+    radial: float = 0.0      # Fr
+    axial: float = 0.0       # Fa (büyüklük)
+    belt: float = 0.0        # kasnakta kayış ya da zincirin mil kuvveti
+
+
+@dataclass(frozen=True)
+class ShaftResult:
+    """forces, torques, tepkiler ve dağılımlar tam torktaki (r = 1) durumundur; max_moment, critical ve
+    min_diameter bütün yük durumlarının en elverişsizidir."""
+    torque: float
+    element_forces: tuple[ElementForces, ElementForces]
+    cases: tuple[LoadCase, ...]      # ilk durum r = 1
+    max_moment: float
+    max_moment_x: float
+    max_moment_ratio: float
     critical: CriticalSection
     min_diameter: float
+
+    @property
+    def tangential_force(self) -> float:
+        """İlk dişlinin Ft'si; dişli yoksa 0."""
+        return next((f.tangential for f in self.element_forces if f.tangential), 0.0)
+
+    @property
+    def radial_force(self) -> float:
+        return next((f.radial for f in self.element_forces if f.radial), 0.0)
+
+    @property
+    def forces(self) -> list[PointForce]:
+        return self.cases[0].forces
+
+    @property
+    def torques(self) -> list[PointTorque]:
+        return self.cases[0].torques
+
+    @property
+    def reaction_a(self) -> Reactions:
+        return self.cases[0].reaction_a
+
+    @property
+    def reaction_b(self) -> Reactions:
+        return self.cases[0].reaction_b
+
+    @property
+    def distributions(self) -> Distributions:
+        return self.cases[0].distributions
+
+    @property
+    def has_axial(self) -> bool:
+        """Herhangi bir durumda milde eksenel kuvvet var mı?"""
+        return any(np.any(c.distributions.axial != 0) for c in self.cases)

@@ -37,8 +37,6 @@ KEY_TABLE: tuple[KeySize, ...] = tuple(      # boy sınırları: DIN 6885-1
 STANDARD_LENGTHS: tuple[float, ...] = tuple(v * _MM for v in (
     10, 12, 14, 16, 18, 20, 22, 25, 28, 32, 36, 40, 45, 50, 56, 63, 70, 80, 90, 100, 110, 125, 140, 160))
 
-LOCATION_NAMES = {"gear": "Dişli", "coupling": "Kaplin"}
-
 
 def key_size_for(diameter: float, label: str) -> KeySize:
     """alt < d ≤ üst kuralıyla kesit. Tablo dışı → DesignError."""
@@ -83,6 +81,7 @@ class KeyResult:
     tau: float | None
     status: str
     reasons: tuple[str, ...]
+    element: str = "Dişli"       # federin bağladığı elemanın adı
 
     @property
     def hub_start(self) -> float:
@@ -93,8 +92,8 @@ class KeyResult:
         return self.x + self.spec.hub_width / 2
 
 
-def select_key(spec: KeyInput, x: float, torque: float, steps: tuple[ShaftStep, ...]) -> KeyResult:
-    element = LOCATION_NAMES[spec.location]
+def select_key(spec: KeyInput, x: float, torque: float, steps: tuple[ShaftStep, ...],
+               element: str = "Dişli") -> KeyResult:
     label = f"{spec.name} ({element.lower()})"
     idx = seat_step_index(steps, x, element)
     seat = sorted_steps(steps)[idx]
@@ -119,7 +118,7 @@ def select_key(spec: KeyInput, x: float, torque: float, steps: tuple[ShaftStep, 
         reasons.append(f"gerekli boy {mm(length_target, 2)} mm, tablodaki üst sınırı "
                        f"(Lmax = {mm(size.l_max, 0)} mm) aşıyor")
         return KeyResult(spec, x, idx, seat, d, size, t, l_shaft, l_hub, l_shear, l_req, length_calc,
-                         length_target, None, None, None, None, STATUS_FAIL, tuple(reasons))
+                         length_target, None, None, None, None, STATUS_FAIL, tuple(reasons), element)
 
     if not length < spec.hub_width - GEOM_TOL:
         reasons.append(f"feder boyu L = {mm(length, 0)} mm göbek genişliğinden "
@@ -133,4 +132,4 @@ def select_key(spec: KeyInput, x: float, torque: float, steps: tuple[ShaftStep, 
     tau = 2 * t / (d * size.b * l_eff)
     status = STATUS_FAIL if reasons else STATUS_OK
     return KeyResult(spec, x, idx, seat, d, size, t, l_shaft, l_hub, l_shear, l_req, length_calc,
-                     length_target, length, p_shaft, p_hub, tau, status, tuple(reasons))
+                     length_target, length, p_shaft, p_hub, tau, status, tuple(reasons), element)

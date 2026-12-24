@@ -12,9 +12,10 @@ from .cad_model import ModelResult
 from .calculations import analyze_shaft
 from .fatigue import FatigueResult, SectionResult, analyze_fatigue
 from .fatigue_plotting import plot_profile, plot_smith
+from .force_plotting import plot_forces
 from .models import ShaftInput, ShaftResult
 from .plotting import plot_diagrams
-from .report import bearing_order_note, key_torsion_note
+from .report import bearing_order_note, key_axial_note, key_torsion_note
 from .selection import SelectionResult, analyze_selection
 from .stiffness import StiffnessResult, analyze_stiffness, combine_overall, mark_not_computed
 from .stiffness_plotting import plot_deflection
@@ -71,7 +72,7 @@ class Analysis:
     def notices(self, model: ModelResult | None = None) -> list[Notice]:
         notices = collect_notices(self.fres, self.sres, self.cad, model.warnings if model is not None else (),
                                   self.stiff.notices if self.stiff is not None else ())
-        notes = (bearing_order_note(self.inp), key_torsion_note(self.inp))
+        notes = (bearing_order_note(self.inp), key_torsion_note(self.inp), key_axial_note(self.inp))
         return [Notice(KIND_NOTE, n) for n in notes if n is not None] + notices
 
     def lowest_fatigue(self) -> SectionResult | None:
@@ -87,15 +88,20 @@ def create_plots(a: Analysis, out_dir: str | Path, stem: str) -> list[tuple[str,
     """PNG'leri yazar; (başlık, dosya) listesi döndürür."""
     out = Path(out_dir)
     with _PLOT_LOCK:
-        images = [("Kesme kuvveti, eğilme momenti ve tork diyagramları",
-                   plot_diagrams(a.inp, a.res, out / f"{stem}_diyagramlar.png"))]
+        images = []
+        if not a.inp.basic:
+            images.append(("Kuvvet şeması (mile sol uçtan bakış)",
+                           plot_forces(a.inp, a.res, out / f"{stem}_kuvvetler.png")))
+        title = "Kesme kuvveti, eğilme momenti, tork ve eksenel kuvvet diyagramları" if a.res.has_axial else \
+            "Kesme kuvveti, eğilme momenti ve tork diyagramları"
+        images.append((title, plot_diagrams(a.inp, a.res, out / f"{stem}_diyagramlar.png")))
         if a.fres is not None:
             images.append(("Kademeli mil profili",
                            plot_profile(a.inp, a.fres, out / f"{stem}_profil.png", selection=a.sres, overall=a.overall)))
             images.append(("Eğilme Smith diyagramı", plot_smith(a.inp, a.fres, out / f"{stem}_smith.png")))
         if a.stiff is not None:
             images.append(("Şekil değişimi, sehim ve eğim eğrileri",
-                           plot_deflection(a.inp, a.stiff, out / f"{stem}_sehim.png")))
+                           plot_deflection(a.inp, a.stiff, out / f"{stem}_sehim.png", a.res)))
     return images
 
 

@@ -40,19 +40,30 @@ from .assembly import num_mm
 from .cad_checks import CadCheckResult, Notice
 from .cad_model import ModelResult
 from .cad_report import print_cad_report
+from .elements import element_names
 from .fatigue import STATUS_FAIL, FatigueResult
 from .fatigue_report import (
     SECTION_COLUMNS,
     VARIABLE_TORSION_NOTE,
+    governing_note,
     print_fatigue_report,
     section_rows,
     torsion_name,
     torsion_note,
 )
 from .fatigue_tables import SURFACE_NAMES
-from .keys import LOCATION_NAMES
 from .models import ShaftInput, ShaftResult
-from .report import STAGE1_COLUMNS, fmt, print_report, stage1_row
+from .report import (
+    FORCE_COLUMNS,
+    describe_element,
+    element_role,
+    fmt,
+    force_rows,
+    num,
+    print_report,
+    rotation_name,
+    stage1_table,
+)
 from .selection import SelectionResult
 from .selection_report import PART_COLUMNS, failure_reasons, fmt_int, part_rows, print_selection_report
 from .stiffness import NOT_COMPUTED, StiffnessResult, tr_g
@@ -81,9 +92,13 @@ DEFAULT_SOURCES = (
     "İlgili standartlar: ISO 281 (dinamik yük sayısı ve ömür), ISO 76 (statik yük sayısı), "
     "DIN 6885 (paralel kamalar). Bu rapor standartlara uygunluk belgesi değildir.",
 )
+AXIAL_SOURCE = ("Bileşik yükte X, Y ve e: V. Temiz, Rulmanlı Yataklar (normal boşluk); paketteki kataloğun f0 değerleri: "
+                "SKF kataloğu.")
 CONSTANT_LOAD = "Dış yükler zamanla değişmez; dönen milde eğilme gerilmesi tam değişken olur."
 VARIABLE_LOAD = ("Kuvvet ve momentler iletilen en büyük torkla hesaplanır; dönen milde eğilme gerilmesi tam "
                  "değişken olur.")
+CASE_LOAD = ("Dişli kuvvetleri torkla değişir. Her kontrol r = T/Tmax'ın {} değerleri için ayrı yapılır, en elverişsizi "
+             "alınır; dönen milde eğilme gerilmesi tam değişken olur.")
 STAGE1_ASSUMPTIONS = (
     "Yataklar basit mesnettir ve moment taşımaz.",
     "Mil, dişli ve kaplin ağırlıkları ihmal edilir. Kaplin yalnızca tork iletir.",
@@ -139,6 +154,50 @@ class ReportData:
     images: tuple[tuple[str, Path], ...] = ()   # (başlık, dosya)
     stiff: StiffnessResult | None = None
     overall: str | None = None                  # genel sonuç; yalnızca 1. aşama varsa None
+
+
+def _stage1_assumptions(d: ReportData) -> list[str]:
+    inp = d.inp
+    if inp.basic:
+        return list(STAGE1_ASSUMPTIONS)
+    kinds = [e.kind for e in inp.elements]
+    items = [STAGE1_ASSUMPTIONS[0]]
+    weights = "Mil ve elemanların ağırlıkları ihmal edilir" + \
+        (" (ek kuvvet olarak girilenler dışında)." if inp.extra_loads else ".")
+    items.append(weights + (" Kaplin yalnızca tork iletir." if "coupling" in kinds else ""))
+    items.append("Kuvvetler tekildir: dişli kuvveti taksimat dairesinde, kayış kuvveti ve ek kuvvetler mil ekseninde "
+                 "etkir.")
+    items.append(f"Eksenel kuvvetin tamamını sabit yatak ({inp.locating}) alır; öbür yatak eksenel yönde serbesttir."
+                 if d.res.has_axial else "Eksenel yük yoktur.")
+    items.append("Tork iki eleman arasında sabittir; kayıplar ihmal edilir.")
+    if "pulley" in kinds and inp.torque_ratio != 1:
+        items.append("Kayış kuvveti ön gerilmeden gelir; tork azalsa da sabit kabul edilir.")
+    if d.res.has_axial:
+        items.append("Burkulma kontrol edilmez.")
+    return items + list(STAGE1_ASSUMPTIONS[4:])
+
+
+def _stage3_assumptions(d: ReportData) -> list[str]:
+    if d.inp.basic:
+        return list(STAGE3_ASSUMPTIONS)
+    axial = any(b.has_axial for b in d.sres.bearings)
+    first = "Eksenel yükü yalnızca sabit yatağın rulmanı taşır; ömür L10'dur, düzeltme katsayısı kullanılmaz. X, Y ve e " \
+            "normal boşluklu sabit bilyalı rulman içindir." if axial else STAGE3_ASSUMPTIONS[0]
+    return [first, "Rulman ömrü sürekli en büyük eşdeğer yükle hesaplanır.", *STAGE3_ASSUMPTIONS[1:]]
+
+
+def _stage5_assumptions(d: ReportData) -> list[str]:
+    if d.inp.basic:
+        return list(STAGE5_ASSUMPTIONS)
+    items = [*STAGE5_ASSUMPTIONS[:2],
+             "Elemanlar noktasal kütledir; dönme eylemsizlikleri ve jiroskopik etki hesaba katılmaz.",
+             "Sehim eleman kuvvetlerinden ve ek kuvvetlerden hesaplanır; ağırlıkların sehmi katılmaz. Yalnız ilk üç "
+             "kritik devir kontrol edilir."]
+    if d.inp.extra_loads:
+        items.append("Ek kuvvetlerin kütlesi kritik devir hesabına katılmaz.")
+    if d.res.has_axial:
+        items.append("Eksenel kuvvetin sehme etkisi hesaba katılmaz.")
+    return [*items, STAGE5_ASSUMPTIONS[-1]]
 
 
 def _register_fonts() -> None:
@@ -258,15 +317,28 @@ def _cover(d: ReportData) -> list:
     return flow
 
 
+def _element_rows(inp: ShaftInput) -> list[list[str]]:
+    if inp.basic:
+        return [["Dişli", f"x = {num_mm(inp.gear.x)} mm, d = {num_mm(inp.gear.pitch_diameter)} mm, "
+                          f"α = {fmt(math.degrees(inp.gear.pressure_angle), 1)}°"],
+                ["Kaplin", f"x = {num_mm(inp.coupling.x)} mm"]]
+    rows = [["Dönüş yönü (sol uçtan bakınca)", rotation_name(inp)], ["Sabit yatak", inp.locating]]
+    rows += [[name, f"{describe_element(e)}; {element_role(inp, i)}"]
+             for i, (name, e) in enumerate(zip(element_names(inp), inp.elements))]
+    for load in inp.extra_loads:
+        parts = [f"{text} {fmt(value, 1)} N" for text, value in
+                 (("düşey", load.fy), ("yatay", load.fz), ("eksenel", load.fa)) if value]
+        rows.append([f"Ek kuvvet: {load.name}", f"x = {num_mm(load.x)} mm; {', '.join(parts)}"])
+    return rows
+
+
 def _inputs(d: ReportData) -> list:
     inp = d.inp
     rows = [
         ["Güç P", f"{fmt(inp.power / 1e3, 3)} kW"],
         ["Devir n", f"{fmt(inp.omega * 60 / (2 * math.pi), 1)} d/dk"],
         ["Yatak konumları", f"A: x = {num_mm(inp.bearing_a_x)} mm, B: x = {num_mm(inp.bearing_b_x)} mm"],
-        ["Dişli", f"x = {num_mm(inp.gear.x)} mm, d = {num_mm(inp.gear.pitch_diameter)} mm, "
-                  f"α = {fmt(math.degrees(inp.gear.pressure_angle), 1)}°"],
-        ["Kaplin", f"x = {num_mm(inp.coupling.x)} mm"],
+        *_element_rows(inp),
         ["Akma dayanımı Re", f"{fmt(inp.yield_strength * MPA, 1)} MPa"],
         ["Emniyet katsayısı S", fmt(inp.safety_factor)],
     ]
@@ -283,10 +355,10 @@ def _inputs(d: ReportData) -> list:
         rows += [["Uç pahı", f"{num_mm(inp.cad.chamfer)} mm × 45°" if inp.cad.chamfer else "yok"],
                  ["Yoğunluk ρ", f"{fmt(inp.cad.density, 0)} kg/m³"]]
     if inp.stiffness is not None:
-        st = inp.stiffness
+        st, names = inp.stiffness, element_names(inp)
         rows += [["Kayma etkisi", "hesaba katıldı" if st.shear_deformation else "kapalı (basit kiriş teorisi)"],
                  ["E / G", f"{tr_g(st.e_modulus / 1e9)} / {tr_g(st.g_modulus / 1e9)} GPa"],
-                 ["Dişli / kaplin kütlesi", f"{tr_g(st.gear_mass)} / {tr_g(st.coupling_mass)} kg"],
+                 [f"{names[0]} / {names[1].lower()} kütlesi", f"{tr_g(st.masses[0])} / {tr_g(st.masses[1])} kg"],
                  ["Rijitlikte yoğunluk", f"{tr_g(st.density)} kg/m³ ({st.density_source})"],
                  ["Sehim / eğim sınırı", f"{tr_g(st.deflection_ratio)}·l / {tr_g(st.slope_limit)} rad"],
                  ["Yasak n/n_kr bölgesi", f"{tr_g(st.critical_low)}–{tr_g(st.critical_high)}"],
@@ -304,7 +376,7 @@ def _inputs(d: ReportData) -> list:
     if inp.keys:
         flow += [Paragraph("Federler", H2), _table(
             ["Feder", "Yer", "Göbek [mm]", "Form", "p_mil [MPa]", "p_göbek [MPa]", "τ [MPa]"],
-            [[k.name, LOCATION_NAMES[k.location], num_mm(k.hub_width), k.form, fmt(k.p_shaft_allow * MPA, 0),
+            [[k.name, element_names(inp)[k.element_index], num_mm(k.hub_width), k.form, fmt(k.p_shaft_allow * MPA, 0),
               fmt(k.p_hub_allow * MPA, 0), fmt(k.tau_allow * MPA, 0)] for k in inp.keys],
             [3, 1.5, 1.5, 1, 1.7, 1.9, 1.3])]
     if inp.cad is not None and inp.cad.fillets:
@@ -390,17 +462,23 @@ def _summary(d: ReportData) -> list:
     else:
         flow.append(Paragraph("Uyarı yok.", BODY))
 
-    flow += [Paragraph("1. aşama", H2), _table(list(STAGE1_COLUMNS), [stage1_row(d.res)], [1] * 8)]
+    if not d.inp.basic:
+        flow += [Paragraph("Kuvvetler (tam torkta; artı yönler: yukarı, sağa, mil boyunca sağ uca)", H2),
+                 _table(list(FORCE_COLUMNS), force_rows(d.inp, d.res), [2, 1, 1, 1, 1, 1, 1.1, 1.1, 1.2])]
+    columns, row = stage1_table(d.inp, d.res)
+    flow += [Paragraph("1. aşama", H2), _table(list(columns), [row], [1] * len(columns))]
 
     if d.fres is not None:
         rows = [r[:-1] + [_status(r[-1])] for r in section_rows(d.fres)]
         flow += [Paragraph("Kritik kesitler (gerilmeler MPa, çaplar mm)", H2), _table(
             list(SECTION_COLUMNS),
             rows, [1.35, 2.3, .8, .95, 1.15, 1.15, 1.3, 1.1, 1.8, 1.35, 1.15, 1.9], markup=(11,)),
+            *([Paragraph(escape(note), BODY)] if (note := governing_note(d.fres)) is not None else []),
             Paragraph(f"b1 = {fmt(d.fres.b1.value, 3)}; ön çap = {fmt(d.fres.pre_diameter * MM)} mm", SMALL),
             Paragraph(f"<b>Not:</b> {escape(torsion_note(d.inp.fatigue.torque_ratio))}", BODY)]
     if d.stiff is not None:
-        flow += [Paragraph("Rijitlik (sehimde artı: yük yönü)", H2), _table(
+        positive = "sehim ve eğim: iki düzlemin bileşkesi" if d.stiff.two_planes else "sehimde artı: yük yönü"
+        flow += [Paragraph(f"Rijitlik ({positive})", H2), _table(
             list(STIFFNESS_COLUMNS), [r[:-1] + [_status_or_dash(r[-1])] for r in stiffness_rows(d.stiff)],
             [3, 1.9, 2.4, 1.4, 1.3], markup=(4,)),
             Paragraph(f"Burulma sınırını sağlayan düz mil çapı: {fmt(d.stiff.twist_diameter * MM)} mm", SMALL),
@@ -443,7 +521,13 @@ def _figures(d: ReportData) -> list:
 
 def _assumptions_and_sources(d: ReportData) -> list:
     ratio = d.inp.fatigue.torque_ratio if d.inp.fatigue is not None else 1.0
-    items = [CONSTANT_LOAD if ratio == 1 else VARIABLE_LOAD, *STAGE1_ASSUMPTIONS]
+    if ratio == 1:
+        load = CONSTANT_LOAD
+    elif d.inp.basic:
+        load = VARIABLE_LOAD
+    else:
+        load = CASE_LOAD.format(", ".join(num(c.ratio) for c in d.res.cases[:-1]) + f" ve {num(d.res.cases[-1].ratio)}")
+    items = [load, *_stage1_assumptions(d)]
     if d.fres is not None:
         items += CONSTANT_TORSION if ratio == 1 else (
             f"Eğilme gerilmesi tam değişkendir; burulma gerilmesi de değişkendir ({torsion_name(ratio)}).",
@@ -452,17 +536,19 @@ def _assumptions_and_sources(d: ReportData) -> list:
         )
         items += STAGE2_ASSUMPTIONS
     if d.sres is not None:
-        items += STAGE3_ASSUMPTIONS
+        items += _stage3_assumptions(d)
     if d.cad is not None or d.model is not None:
         items += STAGE4_ASSUMPTIONS
     if d.stiff is not None:
-        items += (SHEAR_MODEL if d.inp.stiffness.shear_deformation else SIMPLE_MODEL, *STAGE5_ASSUMPTIONS)
+        items += (SHEAR_MODEL if d.inp.stiffness.shear_deformation else SIMPLE_MODEL, *_stage5_assumptions(d))
     cad = d.inp.cad
     flow: list = [PageBreak(), Paragraph("F. Varsayımlar", H1), Paragraph("Yöntem varsayımları", H2),
                   *_bullets(items)]
     if cad is not None and cad.assumptions:
         flow += [Paragraph("Kullanıcı kabulleri", H2), *_bullets(cad.assumptions)]
     sources = cad.sources if cad is not None and cad.sources else DEFAULT_SOURCES
+    if d.sres is not None and any(b.has_axial for b in d.sres.bearings):
+        sources = (*sources, AXIAL_SOURCE)
     flow += [Spacer(1, 8 * mm), Paragraph("G. Kaynaklar", H1), *_bullets(sources)]
     return flow
 

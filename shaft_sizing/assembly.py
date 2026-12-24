@@ -13,6 +13,10 @@ SIDE_RIGHT = "sağ"
 SIDE_BOTH = "iki uçtan"
 
 
+class InputError(ValueError):
+    """Kullanıcıya gösterilecek Türkçe girdi hatası."""
+
+
 class DesignError(ValueError):
     """Tasarım girdisi tutarsız: hesap yapılamaz (Türkçe mesaj)."""
 

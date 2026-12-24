@@ -8,9 +8,10 @@ from typing import Any
 
 import yaml
 
-from .assembly import DesignError
+from .assembly import DesignError, InputError
 from .cad_checks import validate_cad_geometry
 from .calculations import angular_velocity
+from .elements import KIND_NAMES, names_for_kinds
 from .fatigue import beta_from_alpha_eta
 from .fatigue_tables import SURFACE_NAMES, normalize_surface
 from .models import (
@@ -18,12 +19,15 @@ from .models import (
     BearingSpec,
     CadInput,
     CouplingInput,
-    KeyInput,
+    ElementInput,
+    ExtraLoadInput,
     FatigueInput,
     FatigueMaterial,
     FilletInput,
     GearInput,
+    KeyInput,
     NotchSection,
+    PulleyInput,
     ShaftInput,
     ShaftStep,
     StiffnessInput,
@@ -33,7 +37,7 @@ from .stiffness import poisson_ratio, tr_g
 POSITION_TOL_MM = 1e-9
 POISSON_RANGE = (0.0, 0.5)
 
-SCHEMA: dict[str, Any] = {
+SCHEMA: dict[str, Any] = {        # eski biçim: 1. eleman dişli, 2. eleman kaplin
     "power_kw": None,
     "speed_rpm": None,
     "bearings": {"a_mm": None, "b_mm": None},
@@ -42,13 +46,21 @@ SCHEMA: dict[str, Any] = {
     "material": {"yield_strength_mpa": None},
     "safety_factor": None,
 }
+ELEMENTS_SCHEMA: dict[str, Any] = {k: v for k, v in SCHEMA.items() if k not in ("gear", "coupling")} | {"elements": None}
 
+# eleman türü → (zorunlu alanlar, isteğe bağlı alanlar)
+ELEMENT_FIELDS: dict[str, tuple[set[str], set[str]]] = {
+    "gear": ({"x_mm", "pitch_diameter_mm", "pressure_angle_deg"}, {"helix_angle_deg", "hand", "mesh_angle_deg"}),
+    "pulley": ({"x_mm", "diameter_mm", "force_factor"}, {"pull_angle_deg"}),
+    "coupling": ({"x_mm"}, set()),
+}
+HANDS = ("right", "left")
+ROTATIONS = {"cw": 1, "ccw": -1}
+BEARING_NAMES = ("A", "B")
+MAX_HELIX_DEG = 45.0
 
-class InputError(ValueError):
-    """Kullanıcıya gösterilecek Türkçe girdi hatası."""
-
-
-OPTIONAL_TOP_LEVEL = {"fatigue", "bearings_design", "keys", "cad", "stiffness"}
+OPTIONAL_TOP_LEVEL = {"fatigue", "bearings_design", "keys", "cad", "stiffness", "rotation", "power_input",
+                      "extra_loads"}
 DEFAULT_CATALOG = Path(__file__).resolve().parent / "data" / "bearing_catalog.yaml"
 
 FATIGUE_SCHEMA: dict[str, Any] = {
@@ -64,7 +76,9 @@ FATIGUE_SCHEMA: dict[str, Any] = {
 }
 
 
-def _check_keys(data: Any, schema: dict[str, Any], prefix: str = "", optional: set[str] = frozenset()) -> None:
+def _check_keys(data: Any, schema: dict[str, Any], prefix: str = "", optional: set[str] = frozenset(),
+                nested_optional: dict[str, set[str]] | None = None) -> None:
+    """nested_optional: alt blok → o blokta verilmesi zorunlu olmayan alanlar."""
     where = f"'{prefix}'" if prefix else "dosyanın en üst seviyesi"
     if not isinstance(data, dict):
         raise InputError(f"{where} bir anahtar-değer listesi olmalı.")
@@ -73,7 +87,7 @@ def _check_keys(data: Any, schema: dict[str, Any], prefix: str = "", optional: s
         if key not in data:
             raise InputError(f"Zorunlu alan eksik: '{path}'.")
         if isinstance(sub, dict):
-            _check_keys(data[key], sub, path)
+            _check_keys(data[key], sub, path, (nested_optional or {}).get(key, frozenset()))
     unknown = sorted(set(data) - set(schema) - set(optional))
     if unknown:
         names = ", ".join(f"'{prefix + '.' if prefix else ''}{k}'" for k in unknown)
@@ -102,49 +116,166 @@ def _positive(data: dict[str, Any], path: str, label: str) -> float:
     return v
 
 
+def _choice(value: Any, path: str, label: str, options: tuple) -> Any:
+    if isinstance(value, bool) or not isinstance(value, (str, int)) or value not in options:
+        listed = " ya da ".join(str(o) for o in options)
+        raise InputError(f"{label} ('{path}') {listed} olmalı (girilen: {value!r}).")
+    return value
+
+
+def _parse_element(item: Any, path: str) -> ElementInput:
+    """Yeni biçimdeki bir eleman (uzunluklar m, açılar rad)."""
+    if not isinstance(item, dict):
+        raise InputError(f"'{path}' bir anahtar-değer listesi olmalı.")
+    if "type" not in item:
+        raise InputError(f"Zorunlu alan eksik: '{path}.type'.")
+    kind = item["type"]
+    if not isinstance(kind, str) or kind not in ELEMENT_FIELDS:
+        raise InputError(f"Bilinmeyen eleman türü ('{path}.type'): {kind!r}. Geçerli türler: "
+                         + ", ".join(f"{k} ({n.lower()})" for k, n in KIND_NAMES.items()) + ".")
+    required, optional = ELEMENT_FIELDS[kind]
+    _check_item(item, required | {"type"}, optional, path)
+
+    def number(field: str, default: float | None = None) -> float:
+        return _as_number(item.get(field, default), f"{path}.{field}")
+
+    def positive(field: str, label: str) -> float:
+        value = number(field)
+        if value <= 0:
+            raise InputError(f"{label} ('{path}.{field}') sıfırdan büyük olmalı (girilen: {value:g}).")
+        return value
+
+    x = number("x_mm") * 1e-3
+    if kind == "coupling":
+        return CouplingInput(x)
+    if kind == "pulley":
+        factor = number("force_factor")
+        if factor < 1:
+            raise InputError(f"Mil kuvveti katsayısı k ('{path}.force_factor') en az 1 olmalı (girilen: {factor:g}).")
+        return PulleyInput(x, positive("diameter_mm", "Kasnak çapı") * 1e-3, factor,
+                           math.radians(number("pull_angle_deg", 0.0)))
+    diameter = positive("pitch_diameter_mm", "Taksimat çapı")
+    alpha, beta = number("pressure_angle_deg"), number("helix_angle_deg", 0.0)
+    if not 0 < alpha < 45:
+        raise InputError(f"Kavrama açısı ('{path}.pressure_angle_deg') 0° ile 45° arasında olmalı "
+                         f"(girilen: {alpha:g}°). Standart değer genellikle 20°'dir.")
+    if not 0 <= beta <= MAX_HELIX_DEG:
+        raise InputError(f"Helis açısı ('{path}.helix_angle_deg') 0° ile {MAX_HELIX_DEG:g}° arasında olmalı "
+                         f"(girilen: {beta:g}°).")
+    if beta > 0 and "hand" not in item:
+        raise InputError(f"Zorunlu alan eksik: '{path}.hand'. Helis açısı 0'dan büyükse helis yönü "
+                         "(right: sağ, left: sol) gerekir.")
+    hand = _choice(item.get("hand", "right"), f"{path}.hand", "Helis yönü", HANDS)
+    return GearInput(x, diameter * 1e-3, math.radians(alpha), math.radians(beta), hand,
+                     math.radians(number("mesh_angle_deg", 0.0)))
+
+
+def _parse_elements(data: Any, bearings_mm: tuple[tuple[str, float], ...]) -> tuple[ElementInput, ElementInput]:
+    if not isinstance(data, list) or len(data) != 2:
+        count = f"{len(data)} eleman" if isinstance(data, list) else repr(data)
+        raise InputError(f"'elements' tam iki elemandan oluşan bir liste olmalı (girilen: {count}).")
+    paths = [f"elements[{i}]" for i in (1, 2)]
+    elements = tuple(_parse_element(item, path) for item, path in zip(data, paths))
+    names = names_for_kinds(tuple(e.kind for e in elements))
+    positions = [float(item["x_mm"]) for item in data]
+    for element, name, x, path in zip(elements, names, positions, paths):
+        for label, xb in bearings_mm:
+            if element.kind != "coupling" and abs(x - xb) <= POSITION_TOL_MM:
+                raise InputError(f"{name} ('{path}.x_mm'), {label} yatağıyla aynı konumda (x = {x:g} mm). "
+                                 "Dişli ya da kasnak bir yatağın üzerine yerleştirilemez.")
+    if abs(positions[0] - positions[1]) <= POSITION_TOL_MM:
+        raise InputError(f"{names[0]} ve {names[1].lower()} aynı konumda olamaz ('elements[1].x_mm' ve "
+                         f"'elements[2].x_mm': {positions[0]:g} mm).")
+    return elements
+
+
+def _parse_extra_loads(data: Any) -> tuple[ExtraLoadInput, ...]:
+    if data is None:
+        return ()
+    if not isinstance(data, list):
+        raise InputError("'extra_loads' bir liste olmalı.")
+    loads = []
+    for i, item in enumerate(data, start=1):
+        path = f"extra_loads[{i}]"
+        _check_item(item, {"x_mm"}, {"name", "fy_n", "fz_n", "fa_n"}, path)
+        fy, fz, fa = (_as_number(item.get(k, 0), f"{path}.{k}") for k in ("fy_n", "fz_n", "fa_n"))
+        if fy == fz == fa == 0:
+            raise InputError(f"Ek kuvvetin ('{path}') üç bileşeni de 0. 'fy_n', 'fz_n' ya da 'fa_n' değerlerinden "
+                             "en az birini girin.")
+        name = str(item.get("name") or "").strip() or f"Ek kuvvet {i}"
+        loads.append(ExtraLoadInput(name, _as_number(item["x_mm"], f"{path}.x_mm") * 1e-3, fy, fz, fa))
+    return tuple(loads)
+
+
 def parse_input(data: Any, base_dir: str | Path | None = None) -> ShaftInput:
     """YAML'dan okunmuş sözlüğü doğrular ve SI birimli ShaftInput döndürür.
 
-    base_dir: göreli katalog yolları bu klasöre göre çözülür (varsayılan: çalışma klasörü).
+    Elemanlar 'elements' listesiyle ya da eski biçimde 'gear' ve 'coupling' ile verilir; ikisi de aynı
+    modele çevrilir. base_dir: göreli katalog yolları bu klasöre göre çözülür (varsayılan: çalışma klasörü).
     """
-    _check_keys(data, SCHEMA, optional=OPTIONAL_TOP_LEVEL)
+    listed = isinstance(data, dict) and "elements" in data
+    if listed and (old := [k for k in ("gear", "coupling") if k in data]):
+        raise InputError(f"'elements' ile {' ve '.join(repr(k) for k in old)} birlikte kullanılamaz. "
+                         "Elemanları tek biçimde verin.")
+    _check_keys(data, ELEMENTS_SCHEMA if listed else SCHEMA, optional=OPTIONAL_TOP_LEVEL,
+                nested_optional={"bearings": {"locating"}})
 
     power_kw = _positive(data, "power_kw", "Güç")
     speed_rpm = _positive(data, "speed_rpm", "Devir")
     xa = _number(data, "bearings.a_mm")
     xb = _number(data, "bearings.b_mm")
-    xg = _number(data, "gear.x_mm")
-    d_mm = _positive(data, "gear.pitch_diameter_mm", "Taksimat çapı")
-    alpha_deg = _number(data, "gear.pressure_angle_deg")
-    xc = _number(data, "coupling.x_mm")
+    if not listed:
+        xg = _number(data, "gear.x_mm")
+        d_mm = _positive(data, "gear.pitch_diameter_mm", "Taksimat çapı")
+        alpha_deg = _number(data, "gear.pressure_angle_deg")
+        xc = _number(data, "coupling.x_mm")
     re_mpa = _positive(data, "material.yield_strength_mpa", "Akma dayanımı")
     s = _positive(data, "safety_factor", "Emniyet katsayısı")
+    rotation = ROTATIONS[_choice(data.get("rotation", "cw"), "rotation", "Dönüş yönü", tuple(ROTATIONS))]
+    power_input = _choice(data.get("power_input", 2), "power_input", "Gücü mile veren eleman", (1, 2))
+    locating = _choice(data["bearings"].get("locating", "A"), "bearings.locating", "Sabit yatak", BEARING_NAMES)
 
-    if not 0 < alpha_deg < 45:
+    if not listed and not 0 < alpha_deg < 45:
         raise InputError(
             f"Kavrama açısı 0° ile 45° arasında olmalı (girilen: {alpha_deg:g}°). "
             "Standart değer genellikle 20°'dir."
         )
     if abs(xa - xb) <= POSITION_TOL_MM:
         raise InputError(f"İki yatak aynı konumda olamaz (ikisi de x = {xa:g} mm).")
-    for name, xbearing in (("A", xa), ("B", xb)):
-        if abs(xg - xbearing) <= POSITION_TOL_MM:
-            raise InputError(
-                f"Dişli, {name} yatağıyla aynı konumda (x = {xg:g} mm). "
-                "Dişli bir yatağın üzerine yerleştirilemez."
-            )
-    if abs(xg - xc) <= POSITION_TOL_MM:
-        raise InputError(f"Dişli ve kaplin aynı konumda olamaz (x = {xg:g} mm).")
+    mm = 1e-3
+    if listed:
+        elements = _parse_elements(data["elements"], (("A", xa), ("B", xb)))
+    else:
+        for name, xbearing in (("A", xa), ("B", xb)):
+            if abs(xg - xbearing) <= POSITION_TOL_MM:
+                raise InputError(
+                    f"Dişli, {name} yatağıyla aynı konumda (x = {xg:g} mm). "
+                    "Dişli bir yatağın üzerine yerleştirilemez."
+                )
+        if abs(xg - xc) <= POSITION_TOL_MM:
+            raise InputError(f"Dişli ve kaplin aynı konumda olamaz (x = {xg:g} mm).")
+        elements = (GearInput(x=xg * mm, pitch_diameter=d_mm * mm, pressure_angle=math.radians(alpha_deg)),
+                    CouplingInput(x=xc * mm))
+    extra_loads = _parse_extra_loads(data.get("extra_loads"))
+    if all(e.kind == "coupling" for e in elements) and not extra_loads:
+        raise InputError("Mile hiç kuvvet etkimiyor: iki eleman da kaplin ('elements') ve ek kuvvet ('extra_loads') "
+                         "yok. Bir dişli, kasnak ya da ek kuvvet girin.")
     if s < 1:
         raise InputError(f"Emniyet katsayısı en az 1 olmalı (girilen: {s:g}).")
 
     swapped = xa > xb
     if swapped:
-        xa, xb = xb, xa  # A her zaman soldaki yatak
+        xa, xb = xb, xa  # A her zaman soldaki yatak; sabit yatak seçimi konumuyla taşınır
+        locating = "B" if locating == "A" else "A"
 
     fatigue = None
     if data.get("fatigue") is not None:
-        fatigue = _parse_fatigue(data["fatigue"], re_mpa, element_positions_mm=[xa, xb, xg, xc])
+        xs = [float(item["x_mm"]) for item in data["elements"]] if listed else [xg, xc]
+        names = names_for_kinds(tuple(e.kind for e in elements))
+        fatigue = _parse_fatigue(data["fatigue"], re_mpa, [
+            ("A yatağı", xa), ("B yatağı", xb), *zip(names, xs),
+            *((f"Ek kuvvet '{e.name}' ('extra_loads[{i}].x_mm')", float(data["extra_loads"][i - 1]["x_mm"]))
+              for i, e in enumerate(extra_loads, start=1))])
 
     bearing_design = None
     keys: tuple[KeyInput, ...] = ()
@@ -155,7 +286,7 @@ def parse_input(data: Any, base_dir: str | Path | None = None) -> ShaftInput:
     if data.get("bearings_design") is not None:
         bearing_design = _parse_bearing_design(data["bearings_design"], base_dir)
     if data.get("keys") is not None:
-        keys = _parse_keys(data["keys"])
+        keys = _parse_keys(data["keys"], listed)
     cad = _parse_cad(data["cad"], fatigue) if data.get("cad") is not None else None
     stiffness = None
     if data.get("stiffness") is not None:
@@ -163,16 +294,14 @@ def parse_input(data: Any, base_dir: str | Path | None = None) -> ShaftInput:
             raise InputError("Rijitlik hesabı ('stiffness') için 'fatigue.steps' (kademeler) gerekli. "
                              "'fatigue' bloğunu ekleyin.")
         cad_density = cad.density if cad is not None and data["cad"].get("density_kg_m3") is not None else None
-        stiffness = _parse_stiffness(data["stiffness"], cad_density)
+        stiffness = _parse_stiffness(data["stiffness"], cad_density, listed)
 
-    mm = 1e-3
     return ShaftInput(
         power=power_kw * 1e3,
         omega=angular_velocity(speed_rpm),
         bearing_a_x=xa * mm,
         bearing_b_x=xb * mm,
-        gear=GearInput(x=xg * mm, pitch_diameter=d_mm * mm, pressure_angle=math.radians(alpha_deg)),
-        coupling=CouplingInput(x=xc * mm),
+        elements=elements,
         yield_strength=re_mpa * 1e6,
         safety_factor=s,
         fatigue=fatigue,
@@ -181,13 +310,15 @@ def parse_input(data: Any, base_dir: str | Path | None = None) -> ShaftInput:
         cad=cad,
         stiffness=stiffness,
         bearings_swapped=swapped,
+        rotation=rotation,
+        power_input=power_input,
+        locating=locating,
+        extra_loads=extra_loads,
     )
 
 
 # alan → (StiffnessInput alanı, SI çarpanı, mesajdaki ad)
 STIFFNESS_FIELDS: dict[str, tuple[str, float, str]] = {
-    "gear_mass_kg": ("gear_mass", 1.0, "Dişli kütlesi"),
-    "coupling_mass_kg": ("coupling_mass", 1.0, "Kaplin kütlesi"),
     "e_gpa": ("e_modulus", 1e9, "Elastisite modülü E"),
     "g_gpa": ("g_modulus", 1e9, "Kayma modülü G"),
     "density_kg_m3": ("density", 1.0, "Yoğunluk"),
@@ -199,12 +330,26 @@ STIFFNESS_LIMITS: dict[str, tuple[str, str]] = {
     "critical_low": ("critical_low", "Kritik bölgenin alt sınırı"),
     "critical_high": ("critical_high", "Kritik bölgenin üst sınırı"),
 }
-MASS_FIELDS = ("gear_mass_kg", "coupling_mass_kg")
+MASS_FIELDS = {"gear_mass_kg": "Dişli kütlesi", "coupling_mass_kg": "Kaplin kütlesi"}     # eski biçim
+MASS_LIST = "masses_kg"                                                                    # yeni biçim
 
 
-def _parse_stiffness(data: Any, cad_density: float | None) -> StiffnessInput:
-    _check_item(data, set(MASS_FIELDS), set(STIFFNESS_FIELDS) - set(MASS_FIELDS) | {"limits", "shear_deformation"},
-                "stiffness")
+def _wrong_format(data: Any, fields: tuple[str, ...], path: str, expected: str) -> None:
+    """Öbür biçimin alan adı kullanılmışsa nedenini söyleyerek hata verir."""
+    found = [f for f in fields if isinstance(data, dict) and f in data]
+    if found:
+        raise InputError(f"'{path}.{found[0]}' bu biçimde kullanılamaz: {expected}")
+
+
+def _parse_stiffness(data: Any, cad_density: float | None, listed: bool) -> StiffnessInput:
+    if listed:
+        _wrong_format(data, tuple(MASS_FIELDS), "stiffness",
+                      f"elemanlar 'elements' ile verildiyse kütleler '{MASS_LIST}: [1. eleman, 2. eleman]' yazılır.")
+    else:
+        _wrong_format(data, (MASS_LIST,), "stiffness", "elemanlar 'gear' ve 'coupling' ile verildiyse kütleler "
+                      "'gear_mass_kg' ve 'coupling_mass_kg' yazılır.")
+    _check_item(data, {MASS_LIST} if listed else set(MASS_FIELDS),
+                set(STIFFNESS_FIELDS) | {"limits", "shear_deformation"}, "stiffness")
     values: dict[str, Any] = {}
 
     def read(value: Any, path: str, label: str, zero_ok: bool = False) -> float:
@@ -214,9 +359,18 @@ def _parse_stiffness(data: Any, cad_density: float | None) -> StiffnessInput:
             raise InputError(f"{label} ('{path}') {rule} (girilen: {number:g}).")
         return number
 
+    if listed:
+        masses = data[MASS_LIST]
+        if not isinstance(masses, list) or len(masses) != 2:
+            raise InputError(f"'stiffness.{MASS_LIST}' iki sayıdan oluşan bir liste olmalı: [1. eleman, 2. eleman].")
+        values["masses"] = tuple(read(m, f"stiffness.{MASS_LIST}[{i}]", f"{i}. elemanın kütlesi", zero_ok=True)
+                                 for i, m in enumerate(masses, start=1))
+    else:
+        values["masses"] = tuple(read(data[key], f"stiffness.{key}", label, zero_ok=True)
+                                 for key, label in MASS_FIELDS.items())
     for key, (field, factor, label) in STIFFNESS_FIELDS.items():
         if key in data:
-            values[field] = read(data[key], f"stiffness.{key}", label, key in MASS_FIELDS) * factor
+            values[field] = read(data[key], f"stiffness.{key}", label) * factor
     if "density" in values:
         values["density_source"] = "stiffness bloğundan"
     if cad_density is not None:
@@ -327,9 +481,10 @@ def load_bearing_catalog(path: str | Path) -> tuple[BearingSpec, ...]:
     names = set()
     for i, item in enumerate(data["bearings"], start=1):
         path_label = f"katalog bearings[{i}]"
-        _check_item(item, {"name", "d_mm", "D_mm", "B_mm", "C_kn", "C0_kn"}, set(), path_label)
+        _check_item(item, {"name", "d_mm", "D_mm", "B_mm", "C_kn", "C0_kn"}, {"f0"}, path_label)
         name = str(item["name"])
-        vals = {k: _as_number(item[k], f"{path_label}.{k}") for k in ("d_mm", "D_mm", "B_mm", "C_kn", "C0_kn")}
+        vals = {k: _as_number(item[k], f"{path_label}.{k}")
+                for k in ("d_mm", "D_mm", "B_mm", "C_kn", "C0_kn", "f0") if k in item}
         if any(v <= 0 for v in vals.values()):
             raise InputError(f"Katalogdaki {name} rulmanının tüm değerleri sıfırdan büyük olmalı.")
         if vals["D_mm"] <= vals["d_mm"]:
@@ -339,11 +494,11 @@ def load_bearing_catalog(path: str | Path) -> tuple[BearingSpec, ...]:
         names.add(name)
         specs.append(BearingSpec(name=name, bore=vals["d_mm"] * 1e-3, outer=vals["D_mm"] * 1e-3,
                                  width=vals["B_mm"] * 1e-3, dynamic_load=vals["C_kn"] * 1e3,
-                                 static_load=vals["C0_kn"] * 1e3))
+                                 static_load=vals["C0_kn"] * 1e3, f0=vals.get("f0")))
     return tuple(specs)
 
 
-def _parse_keys(data: Any) -> tuple[KeyInput, ...]:
+def _parse_keys(data: Any, listed: bool) -> tuple[KeyInput, ...]:
     if not isinstance(data, list) or not data:
         raise InputError("'keys' en az bir feder içeren bir liste olmalı.")
     keys = []
@@ -355,9 +510,12 @@ def _parse_keys(data: Any) -> tuple[KeyInput, ...]:
         _check_item(item, required, set(), path)
         name = str(item["name"])
         loc = item["location"]
-        if loc not in ("gear", "coupling"):
+        if listed and (isinstance(loc, bool) or loc not in (1, 2)):
+            raise InputError(f"'{name}' federinin yeri ('{path}.location') elemanın sırası, 1 ya da 2 olmalı "
+                             f"(girilen: {loc!r}). 'gear' ve 'coupling' yalnız eski biçimde kullanılır.")
+        if not listed and loc not in ("gear", "coupling"):
             raise InputError(f"'{name}' federinin yeri 'gear' (dişli) ya da 'coupling' (kaplin) olmalı "
-                             f"(girilen: {loc!r}).")
+                             f"('{path}.location', girilen: {loc!r}).")
         if loc in seen:
             raise InputError(f"Aynı yere ({loc}) birden fazla feder tanımlanmış.")
         seen.add(loc)
@@ -386,7 +544,8 @@ def _check_item(item: Any, required: set[str], optional: set[str], path: str) ->
         raise InputError(f"Bilinmeyen alan(lar): {names}. Yazım hatası olabilir.")
 
 
-def _parse_fatigue(data: Any, re_mpa: float, element_positions_mm: list[float]) -> FatigueInput:
+def _parse_fatigue(data: Any, re_mpa: float, positions_mm: list[tuple[str, float]]) -> FatigueInput:
+    """positions_mm: kademelerin kapsaması gereken (ad, konum) çiftleri."""
     _check_keys(data, FATIGUE_SCHEMA, "fatigue", optional={"torque_ratio"})
 
     root = {"fatigue": data}  # hata mesajlarında tam alan yolu görünsün
@@ -469,8 +628,7 @@ def _parse_fatigue(data: Any, re_mpa: float, element_positions_mm: list[float]) 
         sections.append(NotchSection(name=name, x=x * 1e-3, notch=str(item["notch"]),
                                      beta_k=beta, alpha_k=alpha, eta_k=eta))
 
-    labels = ("A yatağı", "B yatağı", "Dişli", "Kaplin")
-    for label, xe in zip(labels, element_positions_mm):
+    for label, xe in positions_mm:
         if not shaft_start - POSITION_TOL_MM <= xe <= shaft_end + POSITION_TOL_MM:
             raise InputError(f"{label} (x = {xe:g} mm) mil kademelerinin dışında "
                              f"({shaft_start:g}–{shaft_end:g} mm). Kademeler tüm elemanları kapsamalı.")
