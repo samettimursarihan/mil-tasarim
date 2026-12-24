@@ -40,6 +40,7 @@ KIND_CHOICES: dict[str, str] = {name: kind for kind, name in KIND_NAMES.items()}
 POWER_CHOICES: dict[str, int] = {"1. eleman": 1, "2. eleman": 2}
 ROTATION_CHOICES: dict[str, str] = {"Saat yönü": "cw", "Saat yönünün tersi": "ccw"}
 HAND_CHOICES: dict[str, str] = {"Sağ": "right", "Sol": "left"}
+FREE_BEARING_CHOICES: dict[str, str] = {"Bilyalı": "ball", "Silindirik makaralı (NU)": "roller"}
 DEFAULT_KINDS = ("gear", "coupling")
 DEFAULT_OPTIONS = {"rotation": "cw", "power_input": 2}
 # tür → dosyadaki alan → (hata mesajındaki ad, varsayılan); varsayılanı None olan alan zorunludur
@@ -322,9 +323,10 @@ def _convert(data: Any) -> dict[str, Any]:
     form["steps"] = _rows(fat.get("steps"), STEP_COLUMNS)
     form["sections"] = _rows(fat.get("sections"), SECTION_COLUMNS)
 
-    bearings = _dict(top.get("bearings_design"), {"life_hours"})
+    bearings = _dict(top.get("bearings_design"), {"life_hours", "free_bearing"})
     form["bearings_on"] = top.get("bearings_design") is not None
     form["life_hours"] = _number(bearings.get("life_hours"))
+    form["free_bearing"] = _chosen(bearings.get("free_bearing", "ball"), FREE_BEARING_CHOICES)
 
     keys: dict[str, dict[str, Any]] = {}
     for item in _list(top.get("keys")):
@@ -512,6 +514,8 @@ def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
             data["fatigue"]["torque_ratio"] = ratio
     if form["bearings_on"]:
         data["bearings_design"] = {"life_hours": _required(form["life_hours"], "Hedef rulman ömrü")}
+        if (kind := FREE_BEARING_CHOICES[form["free_bearing"]]) != "ball":
+            data["bearings_design"]["free_bearing"] = kind
     keys = []
     for number, (loc, title) in enumerate(key_titles(names).items(), start=1):
         if form[f"{loc}_key_on"]:

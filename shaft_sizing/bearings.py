@@ -1,7 +1,7 @@
-"""Sabit bilyalı rulman seçimi. SI birimleri; ömür milyon devir ve saat.
+"""Rulman seçimi: sabit bilyalı ve silindirik makaralı (NU). SI birimleri; ömür milyon devir ve saat.
 
 Eksenel yük yoksa eşdeğer yük radyal yüktür. Varsa P ve P0 her aday için ayrı bulunur, çünkü e ve Y rulmanın
-kendi f0/C0 oranına bağlıdır.
+kendi f0/C0 oranına bağlıdır. Makaralı rulman yalnız serbest yatakta kullanılır, eksenel yük taşımaz.
 """
 
 from __future__ import annotations
@@ -26,7 +26,14 @@ from .models import BearingSpec, ShaftStep
 
 STATUS_OK = "UYGUN"
 STATUS_FAIL = "YETERSİZ"
-LIFE_EXPONENT = 3.0          # bilyalı rulmanda L = (C/P)³
+# L = (C/P)^p ve en küçük s0 (V. Temiz, Rulmanlı Yataklar)
+LIFE_EXPONENT = 3.0
+LIFE_EXPONENTS = {"ball": LIFE_EXPONENT, "roller": 10.0 / 3.0}
+STATIC_LIMITS = {"ball": 1.0, "roller": 1.5}
+BEARING_KIND_NAMES = {"ball": "sabit bilyalı", "roller": "silindirik makaralı"}
+# NU 2 ve 3 serileri (SKF kataloğu)
+ROLLER_MIN_LOAD = 0.02                            # gerekli en küçük radyal yük / C
+ROLLER_SLOPE_LIMIT = math.radians(4.0 / 60.0)     # iki bilezik arasındaki en büyük eğim, 4′ [rad]
 RADIAL_FACTOR = 0.56         # X, Fa/Fr > e iken
 # q = f0·Fa/C0 → (q, e, Y), normal boşluk (V. Temiz, Rulmanlı Yataklar)
 AXIAL_TABLE = ((0.3, 0.22, 2.0), (0.5, 0.24, 1.8), (0.9, 0.28, 1.6), (1.6, 0.32, 1.4), (3.0, 0.36, 1.2), (6.0, 0.43, 1.0))
@@ -38,16 +45,16 @@ def life_million_revs(speed_rpm: float, life_hours: float) -> float:
     return 60.0 * speed_rpm * life_hours / 1e6
 
 
-def required_dynamic_load(force: float, life_mrev: float) -> float:
-    """C_gerekli = P·L^(1/3) [N]."""
-    return force * life_mrev ** (1.0 / LIFE_EXPONENT)
+def required_dynamic_load(force: float, life_mrev: float, exponent: float = LIFE_EXPONENT) -> float:
+    """C_gerekli = P·L^(1/p) [N]."""
+    return force * life_mrev ** (1.0 / exponent)
 
 
-def actual_life_hours(dynamic_load: float, force: float, speed_rpm: float) -> float:
-    """Lh = (C/P)³·10⁶/(60n) [saat]. P = 0 → ∞."""
+def actual_life_hours(dynamic_load: float, force: float, speed_rpm: float, exponent: float = LIFE_EXPONENT) -> float:
+    """Lh = (C/P)^p·10⁶/(60n) [saat]. P = 0 → ∞."""
     if force == 0.0:
         return math.inf
-    return (dynamic_load / force) ** LIFE_EXPONENT * 1e6 / (60.0 * speed_rpm)
+    return (dynamic_load / force) ** exponent * 1e6 / (60.0 * speed_rpm)
 
 
 def static_safety(static_load: float, force: float) -> float:
@@ -112,6 +119,12 @@ class Candidate:
     c_required: float | None = None              # None: eksenel yük bu rulman için fazla
     dynamic: EquivalentLoad | None = None        # P'si en büyük yük durumu
     static: EquivalentLoad | None = None         # P0'ı en büyük yük durumu
+    s0: float | None = None
+
+    @property
+    def static_ok(self) -> bool:
+        """s0 bu rulman türünün sınırını sağlıyor mu? Eksenel yük fazlaysa s0 hesaplanmaz, True."""
+        return self.s0 is None or self.s0 >= STATIC_LIMITS[self.spec.kind]
 
 
 @dataclass(frozen=True)
@@ -132,6 +145,11 @@ class BearingResult:
     loads: tuple[BearingLoad, ...] = ()
 
     @property
+    def kind(self) -> str:
+        """Rulman türü: 'ball' | 'roller'."""
+        return self.candidates[0].spec.kind
+
+    @property
     def unloaded(self) -> bool:
         return self.force == 0.0 and not self.has_axial
 
@@ -145,6 +163,18 @@ class BearingResult:
         return worst(self.loads, lambda load: load.radial)
 
     @property
+    def warnings(self) -> tuple[str, ...]:
+        """Makaralı rulmanda yük çok küçükse uyarı."""
+        if self.kind != "roller" or self.selected is None:
+            return ()
+        needed = ROLLER_MIN_LOAD * self.selected.dynamic_load
+        if self.force >= needed:
+            return ()
+        force = f"{self.force:.1f}".replace(".", ",")
+        return (f"Yatak {self.label}: en büyük yük Fr = {force} N, {self.selected.name} için gerekli en küçük yükten "
+                f"(0,02·C = {needed:.0f} N) az. Makaralar kayabilir, bilyalı rulman daha uygun.",)
+
+    @property
     def chosen(self) -> Candidate | None:
         return next((c for c in self.candidates if c.spec is self.selected), None)
 
@@ -154,15 +184,18 @@ def _evaluate(spec: BearingSpec, fits: bool, loads: Sequence[BearingLoad], life_
     if None in found:
         return Candidate(spec, fits, False)
     dynamic, static = worst(found, lambda v: v.p), worst(found, lambda v: v.p0)
-    c_req = required_dynamic_load(dynamic.p, life_mrev)
-    return Candidate(spec, fits, spec.dynamic_load >= c_req, c_req, dynamic, static)
+    c_req = required_dynamic_load(dynamic.p, life_mrev, LIFE_EXPONENTS[spec.kind])
+    return Candidate(spec, fits, spec.dynamic_load >= c_req, c_req, dynamic, static,
+                     static_safety(spec.static_load, static.p0))
 
 
 def select_bearing(label: str, x: float, force: float, steps: tuple[ShaftStep, ...],
                    catalog: tuple[BearingSpec, ...], speed_rpm: float, life_hours: float,
                    loads: Sequence[BearingLoad] = ()) -> BearingResult:
-    """İç çapı uyan, C ≥ C_gerekli ve kademeye sığan rulmanlardan dış çapı en küçük olanı seçer.
+    """İç çapı uyan, kademeye sığan, C'si ve s0'ı yeten rulmanlardan dış çapı en küçük olanı seçer.
 
+    C'si yeten var ama hiçbirinin s0'ı yetmiyorsa bunlardan C0'ı en büyük olanı seçer, sonuç YETERSİZ olur.
+    catalog: tek türden rulmanlar; ömür üssü ve s0 sınırı bu türe göredir.
     loads: yük durumlarındaki radyal ve eksenel yükler; verilmezse yalnız radyal yük `force` vardır.
     """
     idx = seat_step_index(steps, x, f"Yatak {label}")
@@ -171,7 +204,8 @@ def select_bearing(label: str, x: float, force: float, steps: tuple[ShaftStep, .
     if not same_bore:
         bores = sorted({round(b.bore * 1e3, 6) for b in catalog})
         listed = ", ".join(f"{d:g}" for d in bores)
-        raise DesignError(f"Yatak {label}: kademe çapı Ø{num_mm(seat.diameter)} mm için katalogda rulman yok. "
+        kind = f"{BEARING_KIND_NAMES['roller']} " if any(b.kind == "roller" for b in catalog) else ""
+        raise DesignError(f"Yatak {label}: kademe çapı Ø{num_mm(seat.diameter)} mm için katalogda {kind}rulman yok. "
                           f"Katalogdaki iç çaplar: {listed} mm.")
 
     loads = tuple(loads) or (BearingLoad(1.0, abs(force), 0.0),)
@@ -183,11 +217,14 @@ def select_bearing(label: str, x: float, force: float, steps: tuple[ShaftStep, .
         _evaluate(b, fits_in_step(seat, x - b.width / 2, x + b.width / 2), loads, l_mrev)
         for b in sorted(same_bore, key=lambda b: (b.outer, -b.dynamic_load))
     )
-    ok = [c for c in candidates if c.fits and c.strong_enough]
+    strong = [c for c in candidates if c.fits and c.strong_enough]
+    ok = [c for c in strong if c.static_ok]
     fitting = [c for c in candidates if c.fits]
     rated = [c for c in fitting if c.c_required is not None]
     if ok:
         best = min(ok, key=lambda c: (c.spec.outer, -c.spec.dynamic_load))
+    elif strong:
+        best = max(strong, key=lambda c: c.spec.static_load)
     else:
         best = max(rated or [c for c in candidates if c.c_required is not None],
                    key=lambda c: c.spec.dynamic_load, default=None)
@@ -196,15 +233,14 @@ def select_bearing(label: str, x: float, force: float, steps: tuple[ShaftStep, .
               "life_mrev": l_mrev, "c_required": c_req, "candidates": candidates, "loads": loads}
 
     reasons: list[str] = []
-    if ok:
-        life = actual_life_hours(best.spec.dynamic_load, best.dynamic.p, speed_rpm)
-        s0 = static_safety(best.spec.static_load, best.static.p0)
-        status = STATUS_OK
-        if s0 < 1.0:
-            status = STATUS_FAIL
-            reasons.append(f"statik emniyet s0 = {s0:.2f} < 1".replace(".", ","))
-        return BearingResult(**common, selected=best.spec, life_hours=life, s0=s0, status=status,
-                             reasons=tuple(reasons))
+    if strong:
+        life = actual_life_hours(best.spec.dynamic_load, best.dynamic.p, speed_rpm, LIFE_EXPONENTS[best.spec.kind])
+        if not ok:
+            limit = STATIC_LIMITS[best.spec.kind]
+            digits = 2 if round(best.s0, 2) < limit else 4      # yuvarlanan değer sınıra eşit görünmesin
+            reasons.append(f"statik emniyet s0 = {best.s0:.{digits}f} < {limit:g}".replace(".", ","))
+        return BearingResult(**common, selected=best.spec, life_hours=life, s0=best.s0,
+                             status=STATUS_OK if ok else STATUS_FAIL, reasons=tuple(reasons))
 
     if not fitting:
         narrowest = min(b.width for b in same_bore)

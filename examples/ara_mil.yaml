@@ -25,7 +25,7 @@ fatigue:
     - {name: Kademe 3, x_mm: 110, notch: kademe, beta_k: 1.5}
     - {name: 2. dişli feder yuvası, x_mm: 140, notch: feder yuvası, beta_k: 1.6}
     - {name: Kademe 4, x_mm: 170, notch: kademe, beta_k: 1.5}
-bearings_design: {life_hours: 20000}
+bearings_design: {life_hours: 20000}   # free_bearing: serbest yatağın rulmanı, ball bilyalı ya da roller silindirik makaralı NU (verilmezse ball)
 keys:                 # location: eleman sırası, 1 ya da 2
   - {name: 1. dişli federi, location: 1, hub_width_mm: 45, form: A, p_shaft_allow_mpa: 100, p_hub_allow_mpa: 80, tau_allow_mpa: 60}
   - {name: 2. dişli federi, location: 2, hub_width_mm: 50, form: A, p_shaft_allow_mpa: 100, p_hub_allow_mpa: 80, tau_allow_mpa: 60}

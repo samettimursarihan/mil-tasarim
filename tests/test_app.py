@@ -773,6 +773,28 @@ def test_extra_load_rows(quick, at, downloads):
     assert not at.error and analysis(at).inp.basic and snapshot(at) == before
 
 
+def test_free_bearing_choice(quick, at, downloads):
+    at.selectbox(key="example").set_value("ara_mil").run()
+    choice = widget(at.selectbox, "free_bearing")
+    assert (choice.label, choice.value) == ("Serbest yatağın rulmanı", "Bilyalı")
+    assert choice.options == ["Bilyalı", "Silindirik makaralı (NU)"]
+    assert "Serbest yatak yalnız radyal kuvvet taşır. NU tipinde mil ısınıp uzadıkça rulmanın içinde kayar." in \
+        [c.value for c in at.caption]
+    assert "free_bearing" not in yaml.safe_load(downloads["ara_mil.yaml"])["bearings_design"]
+    choice.set_value("Silindirik makaralı (NU)")
+    at.run()
+    assert not at.exception and not at.error and verdict(at) == ["### GENEL SONUÇ: UYGUN"]
+    assert {m.label: m.value for m in at.metric}["Rulmanlar (A / B)"] == "6206 / NU 206"
+    b = analysis(at).sres.bearings[1]
+    assert (b.c_required, b.life_hours, b.s0) == pytest.approx((19315.2, 311081, 12.044), rel=REL)
+    raw, before = downloads["ara_mil.yaml"], snapshot(at)
+    assert yaml.safe_load(raw)["bearings_design"] == {"life_hours": 20000, "free_bearing": "roller"}
+    at.selectbox(key="example").set_value("tasarim_rijitlik").run()
+    assert widget(at.selectbox, "free_bearing").value == "Bilyalı"
+    upload(at, raw)
+    assert snapshot(at) == before and widget(at.selectbox, "free_bearing").value == "Silindirik makaralı (NU)"
+
+
 def test_governing_load_case_is_shown(quick, at):
     at.selectbox(key="example").set_value("kasnak_disli").run()
     assert not any("Belirleyici yük durumu" in c.value for c in at.caption)

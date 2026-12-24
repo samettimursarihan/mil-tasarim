@@ -7,7 +7,15 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .assembly import num_mm
-from .bearings import RADIAL_FACTOR, TOO_MUCH_AXIAL, BearingResult, Candidate, EquivalentLoad
+from .bearings import (
+    BEARING_KIND_NAMES,
+    RADIAL_FACTOR,
+    STATIC_LIMITS,
+    TOO_MUCH_AXIAL,
+    BearingResult,
+    Candidate,
+    EquivalentLoad,
+)
 from .fatigue import STATUS_FAIL, FatigueResult
 from .fatigue_report import fmt_safety
 from .input_loader import DEFAULT_CATALOG
@@ -19,6 +27,8 @@ from .stiffness import StiffnessResult
 
 MM = 1e3
 MPA = 1e-6
+LIFE_ROOTS = {"ball": "^(1/3)", "roller": "^(3/10)"}      # C_gerekli = P·L^(1/p)
+LIFE_POWERS = {"ball": "³", "roller": "^(10/3)"}          # L = (C/P)^p
 
 
 def _heading(out: Callable[[str], None], text: str) -> None:
@@ -38,6 +48,7 @@ def _candidate_text(c: Candidate) -> str:
     s = c.spec
     fit = "sığar" if c.fits else "sığmaz"
     strong = TOO_MUCH_AXIAL if c.c_required is None else "C yeter" if c.strong_enough else "C yetmez"
+    strong += "" if c.static_ok else ", s0 yetmez"
     f0 = f", f0 = {num(s.f0)}" if c.dynamic is None or c.dynamic.load.axial else ""
     return (f"{s.name:<6} {fmt(s.bore * MM, 0)}×{fmt(s.outer * MM, 0)}×{fmt(s.width * MM, 0)} mm, "
             f"C = {fmt(s.dynamic_load / 1e3, 2)} kN, C0 = {fmt(s.static_load / 1e3, 2)} kN{f0} → {fit}, {strong}")
@@ -61,6 +72,11 @@ def _print_equivalent(out, c: Candidate, v: EquivalentLoad, b: BearingResult) ->
     out(f"           C_gerekli = P·L^(1/3) = {fmt(v.p)}·{fmt(b.life_mrev, 1)}^(1/3) = {fmt(c.c_required, 0)} N")
 
 
+def _print_selected(out, b: BearingResult) -> None:
+    why = "dış çapı en küçük uygun rulman" if b.chosen.static_ok else "s0'ı yeten rulman yok, C0'ı en büyük olan"
+    out(f"  Seçilen: {b.selected.name} ({why})")
+
+
 def _print_axial_bearing(out, b: BearingResult, speed_rpm: float) -> None:
     """Sabit yatağın bileşik yük adımları: P ve P0 her aday için ayrı."""
     out("  Sabit yatak: eksenel kuvvetin tamamını bu yatak alır.")
@@ -76,7 +92,7 @@ def _print_axial_bearing(out, b: BearingResult, speed_rpm: float) -> None:
         return
     s, chosen = b.selected, b.chosen
     v, w = chosen.dynamic, chosen.static
-    out(f"  Seçilen: {s.name} (dış çapı en küçük uygun rulman)")
+    _print_selected(out, b)
     out("  Lh = (C/P)³·10⁶/(60n)")
     out(f"     = ({fmt(s.dynamic_load, 0)}/{fmt(v.p)})³·10⁶/(60·{fmt(speed_rpm, 1)}) = {fmt_int(b.life_hours)} saat")
     out(f"  P0 = max(Fr, 0,6·Fr + 0,5·Fa) = max({fmt(w.load.radial)}; 0,6·{fmt(w.load.radial)} + "
@@ -90,14 +106,16 @@ def _print_radial_bearing(out, b: BearingResult, speed_rpm: float) -> None:
         out(f"    {_candidate_text(c)}")
     if b.selected is None:
         return
-    s = b.selected
-    out(f"  Seçilen: {s.name} (dış çapı en küçük uygun rulman)")
+    s, power = b.selected, LIFE_POWERS[b.kind]
+    _print_selected(out, b)
     if not b.unloaded:
-        out("  Lh = (C/F)³·10⁶/(60n)")
-        out(f"     = ({fmt(s.dynamic_load, 0)}/{fmt(b.force)})³·10⁶/(60·{fmt(speed_rpm, 1)}) = "
+        out(f"  Lh = (C/F){power}·10⁶/(60n)")
+        out(f"     = ({fmt(s.dynamic_load, 0)}/{fmt(b.force)}){power}·10⁶/(60·{fmt(speed_rpm, 1)}) = "
             f"{fmt_int(b.life_hours)} saat")
         out("  s0 = C0/F")
         out(f"     = {fmt(s.static_load, 0)}/{fmt(b.force)} = {fmt(b.s0)}")
+    for text in b.warnings:
+        out(f"  UYARI: {text}")
 
 
 def _print_bearing(out, b: BearingResult, speed_rpm: float, life_hours: float, mount: str | None) -> None:
@@ -115,8 +133,9 @@ def _print_bearing(out, b: BearingResult, speed_rpm: float, life_hours: float, m
     if b.has_axial:
         _print_axial_bearing(out, b, speed_rpm)
     else:
-        out("  C_gerekli = F·L^(1/3)")
-        out(f"            = {fmt(b.force)}·{fmt(b.life_mrev, 1)}^(1/3) = {fmt(b.c_required, 0)} N")
+        root = LIFE_ROOTS[b.kind]
+        out(f"  C_gerekli = F·L{root}")
+        out(f"            = {fmt(b.force)}·{fmt(b.life_mrev, 1)}{root} = {fmt(b.c_required, 0)} N")
         _print_radial_bearing(out, b, speed_rpm)
     if b.selected is None:
         out(f"  Seçim yok → {b.status}: {'; '.join(b.reasons)}")
@@ -181,10 +200,15 @@ def print_selection_report(inp: ShaftInput, sres: SelectionResult, out: Callable
     if sres.bearings:
         bd = inp.bearing_design
         axial = any(b.has_axial for b in sres.bearings)
-        _heading(out, f"1. Rulmanlar (sabit bilyalı{'' if axial else ', yalnız radyal yük'})")
+        roller = bd.free_bearing == "roller"
+        _heading(out, "1. Rulmanlar" if roller else f"1. Rulmanlar (sabit bilyalı{'' if axial else ', yalnız radyal yük'})")
         catalog = "paketteki katalog (bearing_catalog.yaml)" \
             if Path(bd.catalog_path).resolve() == DEFAULT_CATALOG else bd.catalog_path
         out(f"Hedef ömür Lh = {fmt_int(bd.life_hours)} saat, n = {fmt(speed_rpm, 1)} d/dk, katalog: {catalog}")
+        if roller:
+            out(f"Sabit yatak {inp.locating}: {BEARING_KIND_NAMES['ball']}. Serbest yatak {inp.free_bearing}: "
+                f"{BEARING_KIND_NAMES['roller']} (NU), yalnız radyal yük taşır.")
+            out(f"En küçük s0: bilyalıda {num(STATIC_LIMITS['ball'])}, makaralıda {num(STATIC_LIMITS['roller'])}.")
         for b in sres.bearings:
             _print_bearing(out, b, speed_rpm, bd.life_hours, sres.mount_side(f"Yatak {b.label}"))
 

@@ -301,6 +301,8 @@ def render_form() -> dict[str, Any]:
     with tabs[4]:
         on_b = f.toggle(st, "bearings_on", "Rulman seçimi")
         f.number(st, "life_hours", "Hedef ömür Lh [saat]", not on_b)
+        f.select(st, "free_bearing", "Serbest yatağın rulmanı", list(fd.FREE_BEARING_CHOICES), not on_b)
+        st.caption("Serbest yatak yalnız radyal kuvvet taşır. NU tipinde mil ısınıp uzadıkça rulmanın içinde kayar.")
         for loc, title in fd.key_titles(names).items():
             on_k = f.toggle(st, f"{loc}_key_on", title)
             a, b = st.columns(2)

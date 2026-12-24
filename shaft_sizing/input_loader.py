@@ -57,6 +57,7 @@ ELEMENT_FIELDS: dict[str, tuple[set[str], set[str]]] = {
 HANDS = ("right", "left")
 ROTATIONS = {"cw": 1, "ccw": -1}
 BEARING_NAMES = ("A", "B")
+BEARING_KINDS = ("ball", "roller")
 MAX_HELIX_DEG = 45.0
 
 OPTIONAL_TOP_LEVEL = {"fatigue", "bearings_design", "keys", "cad", "stiffness", "rotation", "power_input",
@@ -450,10 +451,12 @@ def _parse_cad(data: Any, fatigue: FatigueInput | None) -> CadInput:
 
 
 def _parse_bearing_design(data: Any, base_dir: str | Path | None) -> BearingDesignInput:
-    _check_item(data, {"life_hours"}, {"catalog"}, "bearings_design")
+    _check_item(data, {"life_hours"}, {"catalog", "free_bearing"}, "bearings_design")
     life = _as_number(data["life_hours"], "bearings_design.life_hours")
     if life <= 0:
         raise InputError(f"Hedef ömür ('bearings_design.life_hours') sıfırdan büyük olmalı (girilen: {life:g}).")
+    free = _choice(data.get("free_bearing", "ball"), "bearings_design.free_bearing", "Serbest yatağın rulmanı",
+                   BEARING_KINDS)
     if data.get("catalog") is None:
         path = DEFAULT_CATALOG
     else:
@@ -462,11 +465,24 @@ def _parse_bearing_design(data: Any, base_dir: str | Path | None) -> BearingDesi
         path = Path(data["catalog"])
         if not path.is_absolute() and base_dir is not None:
             path = Path(base_dir) / path
-    return BearingDesignInput(life_hours=life, catalog=load_bearing_catalog(path), catalog_path=str(path))
+    balls, rollers = load_catalog(path)
+    if free == "roller" and not rollers:
+        raise InputError("Serbest yatak için silindirik makaralı rulman seçildi ('bearings_design.free_bearing') ama "
+                         f"katalogda 'roller_bearings' listesi yok: {path}")
+    return BearingDesignInput(life_hours=life, catalog=balls, catalog_path=str(path), free_bearing=free,
+                              roller_catalog=rollers)
 
 
 def load_bearing_catalog(path: str | Path) -> tuple[BearingSpec, ...]:
-    """Rulman kataloğu YAML'ını okur ve doğrular (mm, kN → m, N)."""
+    """Katalogdaki bilyalı rulmanlar."""
+    return load_catalog(path)[0]
+
+
+def load_catalog(path: str | Path) -> tuple[tuple[BearingSpec, ...], tuple[BearingSpec, ...]]:
+    """Rulman kataloğunu okur ve doğrular (mm, kN → m, N): (bilyalılar, silindirik makaralılar).
+
+    Makaralı liste isteğe bağlıdır. Bir ad iki listede birden bulunamaz.
+    """
     p = Path(path)
     if not p.is_file():
         raise InputError(f"Rulman kataloğu bulunamadı: {p}")
@@ -477,11 +493,23 @@ def load_bearing_catalog(path: str | Path) -> tuple[BearingSpec, ...]:
         raise InputError(f"Rulman kataloğu okunamadı, biçim hatası var: {exc}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("bearings"), list) or not data["bearings"]:
         raise InputError(f"Rulman kataloğunda 'bearings' listesi bulunamadı: {p}")
+    names: set[str] = set()
+    balls = _catalog_list(data["bearings"], "bearings", "ball", names)
+    rollers = data.get("roller_bearings")
+    if rollers is None:
+        return balls, ()
+    if not isinstance(rollers, list):
+        raise InputError(f"Rulman kataloğundaki 'roller_bearings' bir liste olmalı: {p}")
+    return balls, _catalog_list(rollers, "roller_bearings", "roller", names)
+
+
+def _catalog_list(items: list[Any], block: str, kind: str, names: set[str]) -> tuple[BearingSpec, ...]:
+    """Katalogdaki bir liste. names: o ana kadar okunan adlar; yenileri eklenir."""
     specs = []
-    names = set()
-    for i, item in enumerate(data["bearings"], start=1):
-        path_label = f"katalog bearings[{i}]"
-        _check_item(item, {"name", "d_mm", "D_mm", "B_mm", "C_kn", "C0_kn"}, {"f0"}, path_label)
+    for i, item in enumerate(items, start=1):
+        path_label = f"katalog {block}[{i}]"
+        _check_item(item, {"name", "d_mm", "D_mm", "B_mm", "C_kn", "C0_kn"}, {"f0"} if kind == "ball" else set(),
+                    path_label)
         name = str(item["name"])
         vals = {k: _as_number(item[k], f"{path_label}.{k}")
                 for k in ("d_mm", "D_mm", "B_mm", "C_kn", "C0_kn", "f0") if k in item}
@@ -494,7 +522,7 @@ def load_bearing_catalog(path: str | Path) -> tuple[BearingSpec, ...]:
         names.add(name)
         specs.append(BearingSpec(name=name, bore=vals["d_mm"] * 1e-3, outer=vals["D_mm"] * 1e-3,
                                  width=vals["B_mm"] * 1e-3, dynamic_load=vals["C_kn"] * 1e3,
-                                 static_load=vals["C0_kn"] * 1e3, f0=vals.get("f0")))
+                                 static_load=vals["C0_kn"] * 1e3, f0=vals.get("f0"), kind=kind))
     return tuple(specs)
 
 

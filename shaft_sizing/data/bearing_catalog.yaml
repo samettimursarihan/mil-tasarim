@@ -1,4 +1,4 @@
-# Sabit bilyalı rulman kataloğu
+# Rulman kataloğu. İlk liste: sabit bilyalı rulmanlar
 # d: iç çap, D: dış çap, B: genişlik [mm]; C: dinamik, C0: statik yük sayısı [kN]
 # f0: eksenel yük varken kullanılan katsayı (SKF kataloğu; 6007, 6207 ve 6307'de NSK değeri yuvarlandı)
 bearings:
@@ -17,3 +17,16 @@ bearings:
   - {name: "6008", d_mm: 40, D_mm: 68, B_mm: 15, C_kn: 17.8, C0_kn: 11.0, f0: 15}
   - {name: "6208", d_mm: 40, D_mm: 80, B_mm: 18, C_kn: 32.5, C0_kn: 19.0, f0: 14}
   - {name: "6308", d_mm: 40, D_mm: 90, B_mm: 23, C_kn: 42.3, C0_kn: 24.0, f0: 13}
+
+# Silindirik makaralı rulmanlar (NU), yalnız serbest yatakta kullanılır. Yük sayıları: SKF kataloğu
+roller_bearings:
+  - {name: "NU 204", d_mm: 20, D_mm: 47, B_mm: 14, C_kn: 28.5, C0_kn: 22}
+  - {name: "NU 304", d_mm: 20, D_mm: 52, B_mm: 15, C_kn: 35.5, C0_kn: 26}
+  - {name: "NU 205", d_mm: 25, D_mm: 52, B_mm: 15, C_kn: 32.5, C0_kn: 27}
+  - {name: "NU 305", d_mm: 25, D_mm: 62, B_mm: 17, C_kn: 46.5, C0_kn: 36.5}
+  - {name: "NU 206", d_mm: 30, D_mm: 62, B_mm: 16, C_kn: 44, C0_kn: 36.5}
+  - {name: "NU 306", d_mm: 30, D_mm: 72, B_mm: 19, C_kn: 58.5, C0_kn: 48}
+  - {name: "NU 207", d_mm: 35, D_mm: 72, B_mm: 17, C_kn: 56, C0_kn: 48}
+  - {name: "NU 307", d_mm: 35, D_mm: 80, B_mm: 21, C_kn: 75, C0_kn: 63}
+  - {name: "NU 208", d_mm: 40, D_mm: 80, B_mm: 18, C_kn: 62, C0_kn: 53}
+  - {name: "NU 308", d_mm: 40, D_mm: 90, B_mm: 23, C_kn: 93, C0_kn: 78}

@@ -21,11 +21,12 @@ from shaft_sizing.bearings import (
     equivalent_load,
     life_million_revs,
     required_dynamic_load,
+    select_bearing,
 )
 from shaft_sizing.calculations import analyze_loads, analyze_shaft, torque_at
 from shaft_sizing.fatigue import mean_equivalent_stress, pre_diameter
 from shaft_sizing.input_loader import parse_input
-from shaft_sizing.models import PointForce, PointTorque, ShaftStep
+from shaft_sizing.models import BearingSpec, PointForce, PointTorque, ShaftStep
 from shaft_sizing.pipeline import Analysis
 from shaft_sizing.stiffness import build_beam, natural_frequencies, solve_deflection, twist_segments
 
@@ -328,6 +329,26 @@ def elemanlar_2011_final_5():
 @question(ELEMANLAR, "final 07.08.2009, soru 5")
 def elemanlar_2009_final_5():
     return [("ömür", actual_life_hours(40500, 4490, 1000), 12231)]
+
+
+ROLLERS_70 = tuple(BearingSpec(name, 0.070, outer / 1e3, width / 1e3, c * 1e3, c0 * 1e3, kind="roller")
+                   for name, outer, width, c, c0 in (
+                       ("NU 1014", 110, 20, 56.1, 36.5), ("NU 214", 125, 24, 79.2, 51), ("NU 2214", 125, 31, 117, 81.5),
+                       ("NU 314", 150, 35, 151, 95), ("NU 2314", 150, 51, 212, 146), ("NU 414", 180, 42, 229, 150)))
+
+
+def roller_6_3_20():
+    return select_bearing("A", 0.0, 7230, (ShaftStep(-0.05, 0.05, 0.070),), ROLLERS_70, 3000, 35000)
+
+
+@question(GEDIKTAS, "6.3.20")
+def gediktas_6_3_20():
+    return [("gerekli C", roller_6_3_20().c_required, 99840)]
+
+
+def test_gediktas_6_3_20_selects_the_same_bearing():
+    b = roller_6_3_20()
+    assert (b.selected.name, b.status) == ("NU 2214", "UYGUN")
 
 
 @question(GEDIKTAS, "4.9")

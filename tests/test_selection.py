@@ -240,10 +240,12 @@ def test_bearing_unloaded():
 
 
 def test_bearing_static_safety_below_one():
-    b = select_bearing("A", 0.0, 7000.0, (ShaftStep(-0.01, 0.015, 0.025),), CATALOG, 1000, 1)
-    assert b.selected.name == "6005"
-    assert b.s0 < 1
-    assert b.status == "YETERSİZ"
+    """6005'in C'si yeter ama s0'ı yetmez: s0'ı yeten en küçük rulman, o da yoksa C0'ı en büyük olan."""
+    for force, name, s0, status in ((7000.0, "6205", 1.1143, "UYGUN"), (12000.0, "6305", 0.9667, "YETERSİZ")):
+        b = select_bearing("A", 0.0, force, (ShaftStep(-0.01, 0.015, 0.025),), CATALOG, 1000, 1)
+        assert b.selected.name == name
+        assert b.s0 == pytest.approx(s0, rel=REL)
+        assert b.status == status
 
 
 # ------------------------------------------------------------------ hatalar

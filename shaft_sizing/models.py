@@ -89,7 +89,7 @@ class FatigueInput:
 
 @dataclass(frozen=True)
 class BearingSpec:
-    """Katalogdaki sabit bilyalı rulman."""
+    """Katalogdaki rulman."""
     name: str
     bore: float                  # d [m]
     outer: float                 # D [m]
@@ -97,13 +97,16 @@ class BearingSpec:
     dynamic_load: float          # C [N]
     static_load: float           # C0 [N]
     f0: float | None = None      # bileşik yük katsayısı; yalnız eksenel yük varsa gerekir
+    kind: str = "ball"           # 'ball' sabit bilyalı | 'roller' silindirik makaralı (NU)
 
 
 @dataclass(frozen=True)
 class BearingDesignInput:
     life_hours: float            # hedef ömür Lh [saat]
-    catalog: tuple[BearingSpec, ...]
+    catalog: tuple[BearingSpec, ...]                # bilyalı rulmanlar
     catalog_path: str
+    free_bearing: str = "ball"                      # serbest yatağın rulman türü: 'ball' | 'roller'
+    roller_catalog: tuple[BearingSpec, ...] = ()    # silindirik makaralı rulmanlar
 
 
 @dataclass(frozen=True)
@@ -193,6 +196,11 @@ class ShaftInput:
     @property
     def locating_x(self) -> float:
         return self.bearing_a_x if self.locating == "A" else self.bearing_b_x
+
+    @property
+    def free_bearing(self) -> str:
+        """Eksenel yönde serbest yatağın adı."""
+        return "B" if self.locating == "A" else "A"
 
     @property
     def basic(self) -> bool:

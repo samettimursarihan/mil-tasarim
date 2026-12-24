@@ -200,7 +200,13 @@ def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None, o
                 y = ri if sign > 0 else -ro
                 ax.add_patch(Rectangle((xb - w / 2, y), w, ro - ri, facecolor="#e6e6e6",
                                        edgecolor=TEXT, lw=1, zorder=3))
-                ax.plot([xb], [sign * (ri + ro) / 2], marker="o", ms=5, mfc="white", mec=TEXT, zorder=3.6)
+                middle = sign * (ri + ro) / 2
+                if b.kind == "roller":        # makara: kesiti dikdörtgen
+                    rw, rh = 0.55 * w, 0.45 * (ro - ri)
+                    ax.add_patch(Rectangle((xb - rw / 2, middle - rh / 2), rw, rh, facecolor="white", edgecolor=TEXT,
+                                           lw=1, zorder=3.6))
+                else:
+                    ax.plot([xb], [middle], marker="o", ms=5, mfc="white", mec=TEXT, zorder=3.6)
             below.append(ax.text(xb, -ro - 3, f"Yatak {name}\n{s.name}", ha="center", va="top", fontsize=8.5,
                                  color=TEXT_2))
         else:

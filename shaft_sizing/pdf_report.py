@@ -94,6 +94,8 @@ DEFAULT_SOURCES = (
 )
 AXIAL_SOURCE = ("Bileşik yükte X, Y ve e: V. Temiz, Rulmanlı Yataklar (normal boşluk); paketteki kataloğun f0 değerleri: "
                 "SKF kataloğu.")
+ROLLER_SOURCE = ("Silindirik makaralı rulmanlar: SKF kataloğu (paketteki kataloğun yük sayıları, gerekli en küçük yük, NU 2 "
+                 "ve 3 serilerinin kaldırdığı eğim); ömür üssü ve s0 sınırı: V. Temiz, Rulmanlı Yataklar.")
 CONSTANT_LOAD = "Dış yükler zamanla değişmez; dönen milde eğilme gerilmesi tam değişken olur."
 VARIABLE_LOAD = ("Kuvvet ve momentler iletilen en büyük torkla hesaplanır; dönen milde eğilme gerilmesi tam "
                  "değişken olur.")
@@ -123,6 +125,8 @@ STAGE3_ASSUMPTIONS = (
     "Feder tam torku iletir; yük yan yüzeylere düzgün yayılır.",
     "Montaj kontrolü yalnızca kademe çaplarına bakar; geçme toleransları incelenmez.",
 )
+ROLLER_ASSUMPTION = ("NU tipi rulman eksenel kuvvet taşımaz; mil uzayınca içinde kayar. Bu yüzden iki bileziği de eksenel "
+                     "yönde tutulmalıdır.")
 STAGE4_ASSUMPTIONS = (
     "STEP modeli yalnızca mili içerir; toleranslar ve yüzey işaretleri modelde yoktur.",
     "Yuvarlatma uyarısı, yuvarlatma bölgesiyle (omuzdan küçük çap tarafına r kadar) kesişen rulman ve "
@@ -177,7 +181,15 @@ def _stage1_assumptions(d: ReportData) -> list[str]:
     return items + list(STAGE1_ASSUMPTIONS[4:])
 
 
+def _has_roller(d: ReportData) -> bool:
+    return d.sres is not None and any(b.kind == "roller" for b in d.sres.bearings)
+
+
 def _stage3_assumptions(d: ReportData) -> list[str]:
+    return _bearing_assumptions(d) + ([ROLLER_ASSUMPTION] if _has_roller(d) else [])
+
+
+def _bearing_assumptions(d: ReportData) -> list[str]:
     if d.inp.basic:
         return list(STAGE3_ASSUMPTIONS)
     axial = any(b.has_axial for b in d.sres.bearings)
@@ -351,6 +363,9 @@ def _inputs(d: ReportData) -> list:
                  ["Burulma türü", torsion_name(fat.torque_ratio)]]
     if inp.bearing_design is not None:
         rows.append(["Hedef rulman ömrü Lh", f"{fmt_int(inp.bearing_design.life_hours)} saat"])
+        if inp.bearing_design.free_bearing == "roller":
+            rows.append(["Rulman türleri", f"sabit yatak {inp.locating}: sabit bilyalı; serbest yatak "
+                                           f"{inp.free_bearing}: silindirik makaralı (NU)"])
     if inp.cad is not None:
         rows += [["Uç pahı", f"{num_mm(inp.cad.chamfer)} mm × 45°" if inp.cad.chamfer else "yok"],
                  ["Yoğunluk ρ", f"{fmt(inp.cad.density, 0)} kg/m³"]]
@@ -549,6 +564,8 @@ def _assumptions_and_sources(d: ReportData) -> list:
     sources = cad.sources if cad is not None and cad.sources else DEFAULT_SOURCES
     if d.sres is not None and any(b.has_axial for b in d.sres.bearings):
         sources = (*sources, AXIAL_SOURCE)
+    if _has_roller(d):
+        sources = (*sources, ROLLER_SOURCE)
     flow += [Spacer(1, 8 * mm), Paragraph("G. Kaynaklar", H1), *_bullets(sources)]
     return flow
 

@@ -19,6 +19,7 @@ from typing import NamedTuple
 import numpy as np
 
 from .assembly import GEOM_TOL, mm, num_mm, sorted_steps
+from .bearings import ROLLER_SLOPE_LIMIT
 from .cad_checks import KIND_WARNING, Notice
 from .calculations import worst
 from .elements import element_names
@@ -452,6 +453,7 @@ class StiffnessResult:
     names: tuple[str, str]       # elemanların adları
     kinds: tuple[str, str]
     places: tuple[tuple[str, float], ...]   # (ad, konum)
+    roller_at: str | None = None            # makaralı rulmanın yatağı: 'A' | 'B'; yoksa None
 
     @property
     def two_planes(self) -> bool:
@@ -613,6 +615,12 @@ class StiffnessResult:
                 "daha yüksek modlar kontrol edilmedi.")))
         if not self.twist_ok:
             result.append(Notice(KIND_WARNING, self.twist_text))
+        if self.roller_at is not None:
+            p = self.at_a if self.roller_at == "A" else self.at_b
+            if exceeds(p.value, ROLLER_SLOPE_LIMIT):
+                result.append(Notice(KIND_WARNING, (
+                    f"Yatak {self.roller_at}: eğim {sci(abs(p.value))} rad{ratio_text(p.ratio)}, NU tipi rulmanın "
+                    f"kaldırdığı 4′ ({sci(ROLLER_SLOPE_LIMIT)} rad) eğimi aşıyor.")))
         return tuple(result)
 
 
@@ -687,6 +695,8 @@ def analyze_stiffness(inp: ShaftInput, res: ShaftResult, max_length: float | Non
         names=names, kinds=kinds,
         places=(("A yatağı", xa), ("B yatağı", xb), (names[0].lower(), x1), (names[1].lower(), x2),
                 ("sol uç", float(beam.x[0])), ("sağ uç", float(beam.x[-1]))),
+        roller_at=inp.free_bearing if inp.bearing_design is not None and inp.bearing_design.free_bearing == "roller"
+        else None,
     )
     if st.shear_deformation:
         _, other_cases, other_frequencies = solve_bending(inp, res, False, max_length)

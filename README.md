@@ -97,7 +97,7 @@ saat, 2,0 kg dişli ve 1,5 kg kaplin.
 ### Ders ve sınav sorularıyla karşılaştırma
 
 Kaynaklardaki sorular programla çözülüp kaynaktaki cevaplarla karşılaştırıldı:
-25 soruda 89 değer; en büyük fark %0,69.
+26 soruda 90 değer; en büyük fark %0,69.
 Testlerde izin verilen sınır %1'dir ([tests/test_ders_sorulari.py](tests/test_ders_sorulari.py)).
 
 | Kaynak | Soru | Karşılaştırılan büyüklük | En büyük fark (%) |
@@ -114,6 +114,7 @@ Testlerde izin verilen sınır %1'dir ([tests/test_ders_sorulari.py](tests/test_
 | Gediktaş | 6.3.3 | yatak tepkileri, ömür oranı | 0,00 |
 | Gediktaş | 6.3.6 | eşdeğer yük, ömür | 0,69 |
 | Gediktaş | 6.3.19 | yatak tepkileri, gerekli C | 0,13 |
+| Gediktaş | 6.3.20 | gerekli C | 0,08 |
 | Gediktaş | 9.4 | yatak tepkileri, moment | 0,01 |
 | Gediktaş | 9.6 | tork, Ft, Fr, yatak tepkileri | 0,04 |
 | Gediktaş | 9.14 | yatak tepkileri | 0,20 |

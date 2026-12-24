@@ -98,8 +98,10 @@ def analyze_selection(inp: ShaftInput, res: ShaftResult, fres: FatigueResult) ->
         bd = inp.bearing_design
         for label, x in (("A", inp.bearing_a_x), ("B", inp.bearing_b_x)):
             loads = bearing_loads(inp, res, label)
-            bearings.append(select_bearing(label, x, loads[0].radial, steps, bd.catalog, speed_rpm, bd.life_hours,
-                                           loads))
+            # Sabit yatak hep bilyalıdır; makaralı rulman yalnız serbest yatakta kullanılır
+            roller = bd.free_bearing == "roller" and label == inp.free_bearing
+            bearings.append(select_bearing(label, x, loads[0].radial, steps, bd.roller_catalog if roller else bd.catalog,
+                                           speed_rpm, bd.life_hours, loads))
 
     # Federler
     names = element_names(inp)
