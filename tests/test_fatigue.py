@@ -105,6 +105,14 @@ def test_yorulma_yok_in_report(stepped):
     assert "yorulma yok" in text
 
 
+def test_constant_torsion_note_follows_the_result(stepped):
+    inp, _, fres = stepped
+    lines = report_text(inp, fres).splitlines()
+    assert lines[-2:] == ["GENEL SONUÇ: UYGUN", (
+        "Not: Burulma sabit kabul edilir. Sık ters dönen ya da dur-kalk çalışan millerde gerçek emniyet "
+        "hesaplanandan düşüktür.")]
+
+
 @pytest.mark.parametrize("sigma_mean, expected", [(0, 240.0), (200, 185.31), (300, 110.0)])
 def test_smith_limit(sigma_mean, expected):
     assert smith_limit(sigma_mean * 1e6, 240e6, 410e6) / 1e6 == pytest.approx(expected, rel=REL)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 
+from .cad_checks import num_mm
 from .calculations import torque_from_power
 from .fatigue import (
     STATUS_UNLOADED,
@@ -19,6 +20,8 @@ from .report import fmt, side_label
 
 MPA = 1e-6
 MM = 1e3
+TORSION_NOTE = ("Burulma sabit kabul edilir. Sık ters dönen ya da dur-kalk çalışan millerde gerçek emniyet "
+                "hesaplanandan düşüktür.")
 
 
 def _heading(out: Callable[[str], None], text: str) -> None:
@@ -89,8 +92,7 @@ def print_fatigue_report(inp: ShaftInput, fres: FatigueResult, out: Callable[[st
         f"Rm = {fmt(m.tensile_strength * MPA, 1)} MPa, Re = {fmt(inp.yield_strength * MPA, 1)} MPa, "
         f"τ_em = {fmt(m.shear_allowable * MPA, 1)} MPa")
     out(f"Yüzey: {SURFACE_NAMES[fat.surface]}, hedef S = {fmt(inp.safety_factor)}")
-    out("Kademeler: " + "; ".join(f"{fmt(s.start * MM, 0)}…{fmt(s.end * MM, 0)} mm Ø{fmt(s.diameter * MM, 0)}"
-                                  for s in fat.steps))
+    out("Kademeler: " + "; ".join(f"{num_mm(s.start)}…{num_mm(s.end)} mm Ø{num_mm(s.diameter)}" for s in fat.steps))
 
     _heading(out, "1. Ön çap (yalnız burulma)")
     torque = torque_from_power(inp.power, inp.omega)
@@ -148,6 +150,7 @@ def print_fatigue_report(inp: ShaftInput, fres: FatigueResult, out: Callable[[st
     out("")
     label = "GENEL SONUÇ" if final else "2. AŞAMA SONUCU"
     out(f"{label}: {fres.overall_status}")
+    out(f"Not: {TORSION_NOTE}")
 
 
 def print_summary_table(fres: FatigueResult, out: Callable[[str], None] = print) -> None:

@@ -7,13 +7,14 @@ import threading
 from functools import cached_property
 from pathlib import Path
 
-from .cad_checks import CadCheckResult, Notice, check_cad, collect_notices
+from .cad_checks import KIND_NOTE, CadCheckResult, Notice, check_cad, collect_notices
 from .cad_model import ModelResult
 from .calculations import analyze_shaft
 from .fatigue import FatigueResult, SectionResult, analyze_fatigue
 from .fatigue_plotting import plot_profile, plot_smith
 from .models import ShaftInput, ShaftResult
 from .plotting import plot_diagrams
+from .report import bearing_order_note
 from .selection import SelectionResult, analyze_selection
 from .stiffness import StiffnessResult, analyze_stiffness, combine_overall, mark_not_computed
 from .stiffness_plotting import plot_deflection
@@ -68,8 +69,10 @@ class Analysis:
         return self
 
     def notices(self, model: ModelResult | None = None) -> list[Notice]:
-        return collect_notices(self.fres, self.sres, self.cad, model.warnings if model is not None else (),
-                               self.stiff.notices if self.stiff is not None else ())
+        notices = collect_notices(self.fres, self.sres, self.cad, model.warnings if model is not None else (),
+                                  self.stiff.notices if self.stiff is not None else ())
+        order = bearing_order_note(self.inp)
+        return notices if order is None else [Notice(KIND_NOTE, order), *notices]
 
     def lowest_fatigue(self) -> SectionResult | None:
         """S_yorulma değeri en küçük kesit; eğilme olan kesit yoksa None."""

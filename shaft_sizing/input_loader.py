@@ -136,7 +136,8 @@ def parse_input(data: Any, base_dir: str | Path | None = None) -> ShaftInput:
     if s < 1:
         raise InputError(f"Emniyet katsayısı en az 1 olmalı (girilen: {s:g}).")
 
-    if xa > xb:
+    swapped = xa > xb
+    if swapped:
         xa, xb = xb, xa  # A her zaman soldaki yatak
 
     fatigue = None
@@ -177,6 +178,7 @@ def parse_input(data: Any, base_dir: str | Path | None = None) -> ShaftInput:
         keys=keys,
         cad=cad,
         stiffness=stiffness,
+        bearings_swapped=swapped,
     )
 
 

@@ -2,7 +2,10 @@ import copy
 
 import pytest
 
+from shaft_sizing.calculations import analyze_shaft
 from shaft_sizing.input_loader import InputError, load_input, parse_input
+from shaft_sizing.pipeline import Analysis
+from shaft_sizing.report import print_report
 from tests.test_calculations import REFERENCE
 
 
@@ -73,3 +76,22 @@ def test_empty_file(tmp_path):
     p.write_text("", encoding="utf-8")
     with pytest.raises(InputError, match="boş"):
         load_input(p)
+
+
+ORDER_NOTE = "Yataklar soldan sağa sıralandı: A x = 0 mm, B x = 200,5 mm."
+
+
+def test_swapped_bearings_are_sorted_with_a_note():
+    results = []
+    for a, b in ((0, 200.5), (200.5, 0)):
+        data = copy.deepcopy(REFERENCE)
+        data["bearings"] = {"a_mm": a, "b_mm": b}
+        analysis = Analysis(parse_input(data))
+        lines = []
+        print_report(analysis.inp, analysis.res, out=lines.append)
+        swapped = a > b
+        assert (analysis.inp.bearing_a_x, analysis.inp.bearing_b_x) == pytest.approx((0, 0.2005))
+        assert lines.count(f"Not: {ORDER_NOTE}") == swapped
+        assert [(n.kind, n.text) for n in analysis.notices()] == ([("NOT", ORDER_NOTE)] if swapped else [])
+        results.append(analyze_shaft(analysis.inp).min_diameter)
+    assert results[0] == results[1]

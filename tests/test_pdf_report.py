@@ -9,6 +9,10 @@ from tests.test_cad_input import HUB_WARNING, cad_data  # noqa: E402
 from tests.test_selection import EXAMPLES, design_data  # noqa: E402
 
 
+TORSION_NOTE = ("Burulma sabit kabul edilir. Sık ters dönen ya da dur-kalk çalışan millerde gerçek emniyet "
+                "hesaplanandan düşüktür.")
+
+
 def norm(text):
     return " ".join(text.split())
 
@@ -60,6 +64,22 @@ def test_notices_sources_and_assumptions(text):
     assert "kullanıcı tarafından sağlandı" not in text
 
 
+def test_constant_torsion_note_under_fatigue_table(text):
+    summary = text[text.index("C. Özet"):]
+    assert text.count(TORSION_NOTE) == 1
+    assert summary.index("Kritik kesitler") < summary.index(TORSION_NOTE) < summary.index("Mil hacmi ve kütlesi")
+
+
+def test_swapped_bearings_are_noted(tmp_path):
+    data = cad_data()
+    data["bearings"] = {"a_mm": 200, "b_mm": 0}
+    with make(tmp_path, data) as doc:
+        assert "Uyarı sayısı: 6 (1 uyarı, 5 not)" in norm(doc[0].get_text())
+        body = norm(" ".join(p.get_text() for p in doc))
+    note = "Yataklar soldan sağa sıralandı: A x = 0 mm, B x = 200 mm."
+    assert f"Not: {note}" in body and f"NOT: {note}" in body
+
+
 def test_page_numbers_fonts_and_margins(pdf):
     for i, page in enumerate(pdf, start=1):
         assert f"Sayfa {i} / {len(pdf)}" in page.get_text()
@@ -88,6 +108,7 @@ def test_stage1_only_pdf(tmp_path):
     with make(tmp_path, "ornek.yaml") as doc:
         cover = norm(doc[0].get_text())
         assert "Uygunluk kontrolü yapılmadı" in cover and "15,34 mm" in cover
+        assert "Burulma sabit kabul edilir" not in norm(" ".join(p.get_text() for p in doc))
 
 
 def test_no_heading_left_alone_at_page_bottom(pdf):

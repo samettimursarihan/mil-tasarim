@@ -128,6 +128,7 @@ class ShaftInput:
     keys: tuple[KeyInput, ...] = ()                    # 3. aşama (isteğe bağlı)
     cad: CadInput | None = None                        # 4. aşama (isteğe bağlı)
     stiffness: StiffnessInput | None = None            # 5. aşama (isteğe bağlı)
+    bearings_swapped: bool = False                     # girdide A yatağı B'nin sağındaydı
 
 
 @dataclass(frozen=True)

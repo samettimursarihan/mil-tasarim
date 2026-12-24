@@ -40,7 +40,7 @@ from .cad_checks import CadCheckResult, Notice, num_mm
 from .cad_model import ModelResult
 from .cad_report import print_cad_report
 from .fatigue import STATUS_FAIL, FatigueResult
-from .fatigue_report import SECTION_COLUMNS, print_fatigue_report, section_rows
+from .fatigue_report import SECTION_COLUMNS, TORSION_NOTE, print_fatigue_report, section_rows
 from .fatigue_tables import SURFACE_NAMES
 from .keys import LOCATION_NAMES
 from .models import ShaftInput, ShaftResult
@@ -380,7 +380,8 @@ def _summary(d: ReportData) -> list:
         flow += [Paragraph("Kritik kesitler (gerilmeler MPa, çaplar mm)", H2), _table(
             list(SECTION_COLUMNS),
             rows, [1.35, 2.3, .8, .95, 1.15, 1.15, 1.3, 1.1, 1.8, 1.35, 1.15, 1.9], markup=(11,)),
-            Paragraph(f"b1 = {fmt(d.fres.b1.value, 3)}; ön çap = {fmt(d.fres.pre_diameter * MM)} mm", SMALL)]
+            Paragraph(f"b1 = {fmt(d.fres.b1.value, 3)}; ön çap = {fmt(d.fres.pre_diameter * MM)} mm", SMALL),
+            Paragraph(f"<b>Not:</b> {escape(TORSION_NOTE)}", BODY)]
     if d.stiff is not None:
         flow += [Paragraph("Rijitlik (sehimde artı: yük yönü)", H2), _table(
             list(STIFFNESS_COLUMNS), [r[:-1] + [_status_or_dash(r[-1])] for r in stiffness_rows(d.stiff)],

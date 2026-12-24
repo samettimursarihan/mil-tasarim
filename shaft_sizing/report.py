@@ -7,6 +7,7 @@ from collections.abc import Callable
 
 import numpy as np
 
+from .cad_checks import num_mm
 from .calculations import equivalent_moment
 from .models import ShaftInput, ShaftResult
 
@@ -29,6 +30,14 @@ def side_label(side: int) -> str:
     return {-1: "⁻", 1: "⁺"}.get(side, "")
 
 
+def bearing_order_note(inp: ShaftInput) -> str | None:
+    """A yatağı B'nin sağında girildiyse bilgi notu, yoksa None."""
+    if not inp.bearings_swapped:
+        return None
+    return (f"Yataklar soldan sağa sıralandı: A x = {num_mm(inp.bearing_a_x)} mm, "
+            f"B x = {num_mm(inp.bearing_b_x)} mm.")
+
+
 def _heading(out: Callable[[str], None], text: str) -> None:
     out("")
     out(text)
@@ -45,6 +54,8 @@ def print_report(inp: ShaftInput, res: ShaftResult, out: Callable[[str], None] =
     out("=" * 64)
     out(f"Güç P = {fmt(inp.power, 0)} W, devir n = {fmt(n_rpm, 1)} d/dk")
     out(f"Yataklar: A x = {fmt(xa, 1)} mm, B x = {fmt(xb, 1)} mm")
+    if (note := bearing_order_note(inp)) is not None:
+        out(f"Not: {note}")
     out(f"Dişli: x = {fmt(inp.gear.x * MM, 1)} mm, d = {fmt(inp.gear.pitch_diameter * MM, 1)} mm, "
         f"α = {fmt(math.degrees(inp.gear.pressure_angle), 1)}°")
     out(f"Kaplin: x = {fmt(inp.coupling.x * MM, 1)} mm")

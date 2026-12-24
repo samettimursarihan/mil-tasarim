@@ -122,7 +122,7 @@ def test_opening(at):
 
 
 def test_power_10_kw(at):
-    widget(at.number_input, "power_kw").set_value(10.0)
+    widget(at.text_input, "power_kw").set_value("10")
     at.run()
     a = analysis(at)
     assert verdict(at) == ["### GENEL SONUÇ: UYGUN"]
@@ -157,16 +157,16 @@ def test_design_file_labels(at):
 
 
 def test_zero_power_shows_turkish_error_and_recovers(at):
-    widget(at.number_input, "power_kw").set_value(0.0)
+    widget(at.text_input, "power_kw").set_value("0")
     at.run()
     assert_only_error(at, "Güç", "sıfırdan büyük olmalı")
-    widget(at.number_input, "power_kw").set_value(5.0)
+    widget(at.text_input, "power_kw").set_value("5")
     at.run()
     assert verdict(at) == ["### GENEL SONUÇ: UYGUN"]
 
 
 def test_yaml_download_and_upload_round_trip(at, downloads):
-    widget(at.number_input, "power_kw").set_value(7.5)
+    widget(at.text_input, "power_kw").set_value("7,5")
     widget(at.text_input, "author").set_value("Şükrü Çağdaş İğneoğlu ıIğĞ")
     at.run()
     before, raw = snapshot(at), downloads["tasarim_cad.yaml"]
@@ -274,7 +274,7 @@ def test_empty_number_field(at):
     data = example()
     del data["speed_rpm"]       # dosyada olmayan alan formda boş görünür
     upload(at, data)
-    assert widget(at.number_input, "speed_rpm").value is None
+    assert widget(at.text_input, "speed_rpm").value == ""
     assert_only_error(at, "Devir boş")
 
 
@@ -306,19 +306,19 @@ def test_upload_with_invalid_value_fills_form(at):
     data["power_kw"] = 0
     upload(at, data)
     assert_only_error(at, "Güç")
-    widget(at.number_input, "power_kw").set_value(5.0)
+    widget(at.text_input, "power_kw").set_value("5")
     at.run()
     assert verdict(at) == ["### GENEL SONUÇ: UYGUN"]
 
 
 def test_switching_examples_leaves_nothing_behind(at):
     first = snapshot(at)
-    widget(at.number_input, "power_kw").set_value(12.0)
+    widget(at.text_input, "power_kw").set_value("12")
     widget(at.text_input, "author").set_value("Eski Ad")
     edit_table(at, "steps", {4: {"diameter_mm": 30.0}})
     at.selectbox(key="example").set_value("ornek").run()
     assert not at.error and widget(at.text_input, "author").value == ""
-    assert widget(at.data_editor, "steps").value.empty and widget(at.number_input, "life_hours").value is None
+    assert widget(at.data_editor, "steps").value.empty and widget(at.text_input, "life_hours").value == ""
     assert analysis(at).fres is None and analysis(at).inp.power == pytest.approx(5000)
     assert at.button(key="make_step").disabled
     at.selectbox(key="example").set_value("tasarim_cad").run()
@@ -352,6 +352,106 @@ def test_only_old_leftover_folders_are_removed(monkeypatch, tmp_path):
     assert not old.exists() and new.is_dir() and other.is_dir()
 
 
+# ------------------------------------------------------------------ sayı yazımı
+
+def type_in(at, field, text):
+    widget(at.text_input, field).set_value(text)
+    return at.run()
+
+
+def test_no_browser_number_fields(at):
+    """Tarayıcının sayı alanı ve sayı sütunu virgülü dile göre bozuyor; hiçbiri kullanılmamalı."""
+    assert not at.get("number_input")
+    for editor in at.data_editor:
+        assert {str(kind) for kind in editor.value.dtypes} == {"string"}
+
+
+def test_comma_and_point_give_same_diameter(at):
+    for text in ("7,5", "7.5"):
+        type_in(at, "power_kw", text)
+        assert not at.error and analysis(at).inp.power == pytest.approx(7500)
+        assert {m.label: m.value for m in at.metric}["d_min (1. aşama)"] == "18,93 mm"
+
+
+def test_unreadable_number_is_an_error(at):
+    """Değer tahmin edilmez, eski değere dönülmez; yazılan alanda kalır."""
+    for text, message in (
+        ("1.500,5", "Güç: “1.500,5” hem nokta hem virgül içeriyor"),
+        ("beş", "Güç: “beş” bir sayı değil"),
+        ("5 kW", "Güç: “5 kW” bir sayı değil"),
+        ("", "Güç boş"),
+        ("   ", "Güç boş"),
+    ):
+        type_in(at, "power_kw", text)
+        assert_only_error(at, message)
+        assert widget(at.text_input, "power_kw").value == text
+    type_in(at, "power_kw", "5")
+    assert verdict(at) == ["### GENEL SONUÇ: UYGUN"]
+
+
+def test_table_accepts_comma_and_point(at):
+    results = []
+    for text in ("36,5", "36.5"):
+        edit_table(at, "steps", {2: {"diameter_mm": text}})
+        assert not at.error
+        assert analysis(at).inp.fatigue.steps[2].diameter * 1e3 == pytest.approx(36.5)
+        assert any("120…185 mm Ø36,5;" in c.value for c in at.code)     # raporda yuvarlanmaz
+        results.append(snapshot(at))
+    assert results[0] == results[1]
+
+
+def test_unreadable_table_cell_is_an_error(at):
+    for text, message in (
+        ("1.036,5", "Kademeler, 3. satır, çap: “1.036,5” hem nokta hem virgül içeriyor"),
+        ("otuz", "Kademeler, 3. satır, çap: “otuz” bir sayı değil"),
+        ("", "Kademeler, 3. satır: çap boş"),
+        (None, "Kademeler, 3. satır: çap boş"),
+    ):
+        edit_table(at, "steps", {2: {"diameter_mm": text}})
+        assert_only_error(at, message)
+
+
+def test_typed_decimals_survive_save_and_open(at, downloads):
+    type_in(at, "power_kw", "7.5")
+    type_in(at, "gear_x_mm", "99,25")
+    type_in(at, "safety_factor", "1,75")
+    edit_table(at, "steps", {2: {"diameter_mm": "36,5"}}, added=[])
+    edit_table(at, "sections", {1: {"x_mm": "99.25", "beta_k": "1,65"}})
+    assert not at.error
+    before, raw = snapshot(at), downloads["tasarim_cad.yaml"]
+    saved = yaml.safe_load(raw)
+    assert (saved["power_kw"], saved["gear"]["x_mm"], saved["safety_factor"]) == (7.5, 99.25, 1.75)
+    assert saved["fatigue"]["steps"][2]["diameter_mm"] == 36.5
+    at.selectbox(key="example").set_value("ornek").run()
+    upload(at, raw, "tasarim_cad.yaml")
+    assert snapshot(at) == before and downloads["tasarim_cad.yaml"] == raw
+    assert widget(at.text_input, "power_kw").value == "7,5"
+    assert widget(at.data_editor, "steps").value["diameter_mm"][2] == "36,5"
+
+
+def test_possible_thousands_separator_is_pointed_out(at):
+    type_in(at, "life_hours", "20.000")
+    assert analysis(at).inp.bearing_design.life_hours == 20
+    notes = [m.value for m in at.markdown if "olarak okundu" in m.value]
+    assert notes == [":small[:orange[“20.000”, 20 olarak okundu. Binlik ayırıcı yazmayın (20000).]]"]
+    type_in(at, "life_hours", "20000")
+    assert not [m for m in at.markdown if "olarak okundu" in m.value]
+
+
+def test_swapped_bearings_and_torsion_note(at):
+    torsion = [c.value for c in at.caption if c.value.startswith("Not: Burulma sabit kabul edilir. Sık ters dönen")]
+    assert len(torsion) == 1
+    metrics = [(m.label, m.value) for m in at.metric]
+    note = "Yataklar soldan sağa sıralandı: A x = 0 mm, B x = 200 mm."
+    assert not any(note in i.value for i in at.info)
+    widget(at.text_input, "bearing_a_mm").set_value("200")
+    type_in(at, "bearing_b_mm", "0")
+    assert [i.value for i in at.info if note in i.value] == [note, f"**NOT:** {note}"]      # üstte ve Uyarılar sekmesinde
+    assert [(m.label, m.value) for m in at.metric] == metrics
+    at.selectbox(key="example").set_value("ornek").run()       # yorulma yoksa burulma notu da yok
+    assert not any("Burulma sabit" in c.value for c in at.caption)
+
+
 # ------------------------------------------------------------------ rijitlik (5. aşama)
 
 def tab_labels(at):
@@ -376,7 +476,7 @@ def test_stiffness_tab_only_with_block(at, downloads):
 
 def test_stiffness_failure_reaches_overall_and_reasons(at):
     at.selectbox(key="example").set_value("tasarim_rijitlik").run()
-    widget(at.number_input, "slope_rad").set_value(0.0001)
+    widget(at.text_input, "slope_rad").set_value("0,0001")
     at.run()
     assert verdict(at) == ["### GENEL SONUÇ: YETERSİZ"]
     assert any("A yatağında eğim 2,879·10⁻⁴ rad, sınır 0,0001 rad" in m.value for m in at.markdown)
@@ -401,10 +501,10 @@ def test_switching_stiffness_on_asks_for_masses(at, downloads):
     at.button(key="make_pdf").click().run()
     with pymupdf.open(stream=downloads["tasarim_cad_rapor.pdf"], filetype="pdf") as doc:
         assert "UYGUN (rijitlik hesaplanmadı)" in " ".join(doc[0].get_text().split())
-    widget(at.number_input, "gear_mass_kg").set_value(2.0)      # biri eksikken de sürer
+    widget(at.text_input, "gear_mass_kg").set_value("2")      # biri eksikken de sürer
     at.run()
     assert_pending()
-    widget(at.number_input, "coupling_mass_kg").set_value(1.5)
+    widget(at.text_input, "coupling_mass_kg").set_value("1,5")
     at.run()
     assert not at.error and MASSES_NEEDED not in [i.value for i in at.info]
     assert verdict(at) == ["### GENEL SONUÇ: UYGUN"]
@@ -418,6 +518,6 @@ def test_zero_masses_are_accepted(at):
     widget(at.toggle, "stiffness_on").set_value(True)
     at.run()
     for field in ("gear_mass_kg", "coupling_mass_kg"):
-        widget(at.number_input, field).set_value(0.0)
+        widget(at.text_input, field).set_value("0")
     at.run()
     assert not at.error and analysis(at).stiff is not None and verdict(at) == ["### GENEL SONUÇ: UYGUN"]

@@ -1,13 +1,16 @@
 """Arayüz formu ile YAML sözlüğü arasındaki dönüşüm. Streamlit'e bağlı değildir, hesap yapmaz.
 
-Form, düz bir sözlüktür: sayılar float ya da None (boş), tablolar satır sözlüklerinin listesidir.
-Doğrulama `input_loader.parse_input` ile yapılır; burada yalnızca boş alanlar aranır.
+Form, düz bir sözlüktür: tablolar satır sözlüklerinin listesidir. YAML'dan gelen sayılar float ya da
+None (boş), kullanıcının yazdıkları metindir. Burada boş alanlar ve sayı yazımı denetlenir; diğer
+doğrulamalar `input_loader.parse_input` ile yapılır.
 """
 
 from __future__ import annotations
 
 import copy
 import math
+import re
+from decimal import Decimal
 from typing import Any
 
 import yaml
@@ -65,6 +68,44 @@ STEP_COLUMNS = {"start_mm": "başlangıç", "end_mm": "bitiş", "diameter_mm": "
 SECTION_COLUMNS = {"name": "ad", "x_mm": "x", "notch": "çentik türü", "beta_k": "βk", "alpha_k": "αk", "eta_k": "ηk"}
 FILLET_COLUMNS = {"x_mm": "x", "r_mm": "r"}
 TEXT_COLUMNS = ("name", "notch")
+
+
+# --------------------------------------------------------------------------- sayı yazımı
+
+# Virgül ya da nokta, ikisi de ondalık ayırıcıdır. Binlik ayırıcı yoktur.
+_NUMBER = re.compile(r"[+-]?([0-9]+([.,][0-9]*)?|[.,][0-9]+)([eE][+-]?[0-9]+)?")
+_GROUPED = re.compile(r"[+-]?[1-9][0-9]{0,2}[.,][0-9]{3}")
+
+
+def parse_number(text: str, label: str) -> float:
+    """Kullanıcının yazdığı sayı: "7,5" ve "7.5" aynıdır. Okunamayan yazımda değer tahmin edilmez."""
+    cleaned = text.strip().replace("−", "-")
+    shown = cleaned if len(cleaned) <= 30 else f"{cleaned[:30]}…"
+    if "," in cleaned and "." in cleaned:
+        raise InputError(f"{label}: “{shown}” hem nokta hem virgül içeriyor. Ondalık için yalnız birini kullanın, "
+                         "binlik ayırıcı yazmayın (ör. 1500,5).")
+    if not _NUMBER.fullmatch(cleaned):
+        raise InputError(f"{label}: “{shown}” bir sayı değil. Birim ya da boşluk eklemeden yalnız sayı yazın (ör. 7,5).")
+    value = float(cleaned.replace(",", "."))
+    if not math.isfinite(value):
+        raise InputError(f"{label}: “{shown}” çok büyük.")
+    return value
+
+
+def number_text(value: float | None) -> str:
+    """Sayının formdaki yazılışı (7.5 → "7,5", 2.0 → "2"). parse_number aynı sayıyı geri verir."""
+    if value is None:
+        return ""
+    return format(Decimal(repr(float(value))), "f").removesuffix(".0").replace(".", ",")
+
+
+def looks_grouped(text: str | None) -> bool:
+    """"20.000" gibi, binlik ayırıcı sanılabilecek yazım. Ondalık okunur; kullanıcıya bildirilir.
+
+    Okunan sayı yazıldığı gibi görünüyorsa ("1,125") bildirilecek bir şey yoktur.
+    """
+    cleaned = (text or "").strip()
+    return _GROUPED.fullmatch(cleaned) is not None and number_text(parse_number(cleaned, "")) != cleaned
 
 
 class _NotRepresentable(Exception):
@@ -253,16 +294,12 @@ def is_blank(value: Any) -> bool:
         or (isinstance(value, str) and not value.strip())
 
 
-def _clean(value: float) -> int | float:
-    """2.0 → 2; YAML dosyası okunaklı kalsın."""
-    value = float(value)
-    return int(value) if value.is_integer() and abs(value) < 1e15 else value
-
-
 def _required(value: Any, label: str) -> int | float:
+    """Formdaki metin ya da sayı → YAML sayısı (2.0 → 2; dosya okunaklı kalsın)."""
     if is_blank(value):
         raise InputError(f"{label} boş. Bir değer girin.")
-    return _clean(value)
+    number = parse_number(value, label) if isinstance(value, str) else float(value)
+    return int(number) if number.is_integer() and abs(number) < 1e15 else number
 
 
 def _table(rows: list[dict[str, Any]], title: str, columns: dict[str, str],
@@ -281,7 +318,8 @@ def _table(rows: list[dict[str, Any]], title: str, columns: dict[str, str],
                 missing += [columns[c] for c in ("alpha_k", "eta_k") if c not in filled]
         if missing:
             raise InputError(f"{title}, {number}. satır: {', '.join(missing)} boş.")
-        result.append({c: v.strip() if c in TEXT_COLUMNS else _clean(v) for c, v in filled.items()})
+        result.append({c: v.strip() if c in TEXT_COLUMNS else _required(v, f"{title}, {number}. satır, {columns[c]}")
+                       for c, v in filled.items()})
     return result
 
 
@@ -348,7 +386,7 @@ def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
     if form["stiffness_on"] and not stiffness_pending(form):
         block = {f: _required(form[f], label) for f, (label, _) in STIFFNESS_FIELDS.items()}
         if not is_blank(form["stiffness_density"]):
-            block["density_kg_m3"] = _clean(form["stiffness_density"])
+            block["density_kg_m3"] = _required(form["stiffness_density"], "Yoğunluk")
         block["limits"] = {f: _required(form[f], label) for f, (label, _) in STIFFNESS_LIMITS.items()}
         data["stiffness"] = block
     return data

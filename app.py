@@ -22,11 +22,17 @@ from shaft_sizing import step_worker
 from shaft_sizing.cad_checks import KIND_WARNING
 from shaft_sizing.cad_report import print_cad_report
 from shaft_sizing.fatigue import STATUS_FAIL
-from shaft_sizing.fatigue_report import SECTION_COLUMNS, fmt_safety, print_fatigue_report, section_rows
+from shaft_sizing.fatigue_report import (
+    SECTION_COLUMNS,
+    TORSION_NOTE,
+    fmt_safety,
+    print_fatigue_report,
+    section_rows,
+)
 from shaft_sizing.fatigue_tables import SURFACE_NAMES
 from shaft_sizing.input_loader import InputError, parse_input
 from shaft_sizing.pipeline import Analysis, create_plots, write_pdf
-from shaft_sizing.report import STAGE1_COLUMNS, fmt, print_report, side_label, stage1_row
+from shaft_sizing.report import STAGE1_COLUMNS, bearing_order_note, fmt, print_report, side_label, stage1_row
 from shaft_sizing.selection_report import PART_COLUMNS, failure_reasons, part_rows, print_selection_report
 from shaft_sizing.stiffness import NOT_COMPUTED, tr_int
 from shaft_sizing.stiffness_report import (
@@ -127,9 +133,13 @@ class Form:
     def _common(self, field: str) -> dict[str, Any]:
         return {"key": f"{field}_{self.rev}", "on_change": on_edit}
 
-    def number(self, box, field: str, label: str, step: float = 1.0, disabled: bool = False) -> None:
-        self.values[field] = box.number_input(label, value=self.base[field], step=step, format="%g",
-                                              disabled=disabled, **self._common(field))
+    def number(self, box, field: str, label: str, disabled: bool = False) -> None:
+        """Metin alanı: tarayıcının sayı alanı virgülü dile göre yutuyor. Yazılanı fd.form_to_data okur."""
+        base = fd.number_text(self.base[field])
+        text = box.text_input(label, value=base, disabled=disabled, **self._common(field))
+        self.values[field] = text
+        if text != base and not disabled:
+            grouping_note(box, [text])
 
     def text(self, box, field: str, label: str, disabled: bool = False) -> None:
         self.values[field] = box.text_input(label, value=self.base[field], disabled=disabled, **self._common(field))
@@ -146,17 +156,29 @@ class Form:
         self.values[field] = box.selectbox(label, options, index=options.index(value) if value else None,
                                            placeholder="Seçin", disabled=disabled, **self._common(field))
 
-    def table(self, box, field: str, columns: dict[str, str], config: dict[str, Any], disabled: bool) -> None:
-        types = {c: "object" if c in fd.TEXT_COLUMNS else "float64" for c in columns}
-        frame = pd.DataFrame(self.base[field], columns=list(columns)).astype(types)
-        edited = box.data_editor(frame, column_config=config, num_rows="dynamic", hide_index=True,
-                                 disabled=disabled, width="stretch", placeholder="–", **self._common(field))
+    def table(self, box, field: str, columns: dict[str, str], disabled: bool) -> None:
+        """columns: sütun → başlık. Sayılar da metin sütunundadır; sayı sütunu virgüllü yazımı bozuyor."""
+        base = [{c: v if c in fd.TEXT_COLUMNS or v is None else fd.number_text(v) for c, v in row.items()}
+                for row in self.base[field]]
+        config = {c: st.column_config.TextColumn(title, alignment="left" if c in fd.TEXT_COLUMNS else "right")
+                  for c, title in columns.items()}
+        edited = box.data_editor(pd.DataFrame(base, columns=list(columns), dtype="string"), column_config=config,
+                                 num_rows="dynamic", hide_index=True, disabled=disabled, width="stretch",
+                                 placeholder="–", **self._common(field))
         self.values[field] = [{c: None if pd.isna(v) else v for c, v in row.items()}
                               for row in edited.to_dict("records")]
+        if not disabled:
+            known = {v for row in base for v in row.values()}
+            grouping_note(box, [v for row in self.values[field] for c, v in row.items()
+                                if c not in fd.TEXT_COLUMNS and v not in known])
 
 
-def number_columns(columns: dict[str, str]) -> dict[str, Any]:
-    return {c: st.column_config.NumberColumn(label) for c, label in columns.items()}
+def grouping_note(box, texts: list[str]) -> None:
+    """Yeni yazılan "20.000" binlik sanılabilir; 20 olarak okunduğunu alanın altında bildirir."""
+    for text in filter(fd.looks_grouped, texts):
+        value = fd.number_text(fd.parse_number(text, ""))
+        whole = re.sub("[.,]", "", text.strip())
+        box.markdown(f":small[:orange[“{text.strip()}”, {value} olarak okundu. Binlik ayırıcı yazmayın ({whole}).]]")
 
 
 def render_form() -> dict[str, Any]:
@@ -166,81 +188,77 @@ def render_form() -> dict[str, Any]:
 
     with tabs[0]:
         a, b = st.columns(2)
-        f.number(a, "power_kw", "Güç [kW]", 0.5)
-        f.number(b, "speed_rpm", "Devir [d/dk]", 50.0)
+        f.number(a, "power_kw", "Güç [kW]")
+        f.number(b, "speed_rpm", "Devir [d/dk]")
         f.number(a, "bearing_a_mm", "A yatağı x [mm]")
         f.number(b, "bearing_b_mm", "B yatağı x [mm]")
         f.number(a, "gear_x_mm", "Dişli x [mm]")
         f.number(b, "coupling_x_mm", "Kaplin x [mm]")
         f.number(a, "pitch_diameter_mm", "Dişli taksimat çapı [mm]")
-        f.number(b, "pressure_angle_deg", "Kavrama açısı [°]", 0.5)
-        f.number(a, "safety_factor", "Emniyet katsayısı S", 0.1)
+        f.number(b, "pressure_angle_deg", "Kavrama açısı [°]")
+        f.number(a, "safety_factor", "Emniyet katsayısı S")
 
     with tabs[1]:
-        f.number(st, "yield_strength_mpa", "Akma dayanımı Re [MPa]", 5.0)
+        f.number(st, "yield_strength_mpa", "Akma dayanımı Re [MPa]")
         on = f.toggle(st, "fatigue_on", "Kademeli mil ve yorulma hesabı")
         st.caption("Kapalıyken yalnızca 1. aşama (sabit çaplı mil) hesaplanır.")
         a, b = st.columns(2)
-        f.number(a, "fatigue_strength_mpa", "Sürekli mukavemet σ_eD [MPa]", 5.0, not on)
-        f.number(b, "bending_yield_mpa", "Eğilme akma sınırı σ_eAk [MPa]", 5.0, not on)
-        f.number(a, "tensile_strength_mpa", "Çekme dayanımı Rm [MPa]", 5.0, not on)
-        f.number(b, "shear_allowable_mpa", "Ön çap için τ_em [MPa]", 1.0, not on)
+        f.number(a, "fatigue_strength_mpa", "Sürekli mukavemet σ_eD [MPa]", not on)
+        f.number(b, "bending_yield_mpa", "Eğilme akma sınırı σ_eAk [MPa]", not on)
+        f.number(a, "tensile_strength_mpa", "Çekme dayanımı Rm [MPa]", not on)
+        f.number(b, "shear_allowable_mpa", "Ön çap için τ_em [MPa]", not on)
         f.select(st, "surface", "Yüzey kalitesi", list(SURFACE_NAMES.values()), not on)
 
     with tabs[2]:
         st.caption("Ölçüler mm. Satır eklemek için tablonun altındaki boş satıra yazın; silmek için satırı seçip "
                    "çöp kutusuna basın.")
-        f.table(st, "steps", fd.STEP_COLUMNS, number_columns(
-            {"start_mm": "Başlangıç", "end_mm": "Bitiş", "diameter_mm": "Çap"}), not on)
+        f.table(st, "steps", {"start_mm": "Başlangıç", "end_mm": "Bitiş", "diameter_mm": "Çap"}, not on)
 
     with tabs[3]:
         st.caption("Her kesitte ya βk ya da αk ile ηk doldurulur. x mm cinsindendir.")
-        text = st.column_config.TextColumn
-        f.table(st, "sections", fd.SECTION_COLUMNS, {
-            "name": text("Ad"), "notch": text("Çentik türü"),
-            **number_columns({"x_mm": "x", "beta_k": "βk", "alpha_k": "αk", "eta_k": "ηk"})}, not on)
+        f.table(st, "sections", {"name": "Ad", "x_mm": "x", "notch": "Çentik türü", "beta_k": "βk", "alpha_k": "αk",
+                                 "eta_k": "ηk"}, not on)
 
     with tabs[4]:
         on_b = f.toggle(st, "bearings_on", "Rulman seçimi")
-        f.number(st, "life_hours", "Hedef ömür Lh [saat]", 1000.0, not on_b)
+        f.number(st, "life_hours", "Hedef ömür Lh [saat]", not on_b)
         for loc, title in fd.KEY_TITLES.items():
             on_k = f.toggle(st, f"{loc}_key_on", title)
             a, b = st.columns(2)
             f.text(a, f"{loc}_key_name", "Ad", not on_k)
             f.select(b, f"{loc}_key_form", "Form", list(fd.KEY_FORMS), not on_k)
-            f.number(a, f"{loc}_key_hub_width_mm", "Göbek genişliği [mm]", 1.0, not on_k)
-            f.number(b, f"{loc}_key_p_shaft_allow_mpa", "p_mil [MPa]", 5.0, not on_k)
-            f.number(a, f"{loc}_key_p_hub_allow_mpa", "p_göbek [MPa]", 5.0, not on_k)
-            f.number(b, f"{loc}_key_tau_allow_mpa", "τ [MPa]", 5.0, not on_k)
+            f.number(a, f"{loc}_key_hub_width_mm", "Göbek genişliği [mm]", not on_k)
+            f.number(b, f"{loc}_key_p_shaft_allow_mpa", "p_mil [MPa]", not on_k)
+            f.number(a, f"{loc}_key_p_hub_allow_mpa", "p_göbek [MPa]", not on_k)
+            f.number(b, f"{loc}_key_tau_allow_mpa", "τ [MPa]", not on_k)
 
     with tabs[5]:
         f.text(st, "author", "Hazırlayan")
         f.text(st, "project", "Proje adı")
         on_g = f.toggle(st, "geometry_on", "Yuvarlatma ve pah")
-        f.table(st, "fillets", fd.FILLET_COLUMNS,
-                number_columns({"x_mm": "Kademe geçişi x [mm]", "r_mm": "Yarıçap r [mm]"}), not on_g)
+        f.table(st, "fillets", {"x_mm": "Kademe geçişi x [mm]", "r_mm": "Yarıçap r [mm]"}, not on_g)
         a, b = st.columns(2)
-        f.number(a, "chamfer_mm", "Uç pahı [mm × 45°]", 0.5, not on_g)
-        f.number(b, "density_kg_m3", "Yoğunluk [kg/m³]", 10.0, not on_g)
+        f.number(a, "chamfer_mm", "Uç pahı [mm × 45°]", not on_g)
+        f.number(b, "density_kg_m3", "Yoğunluk [kg/m³]", not on_g)
         f.area(st, "sources", "Kaynaklar (her satır bir madde)")
         f.area(st, "assumptions", "Kullanıcı kabulleri (her satır bir madde)")
 
     with tabs[6]:
         on_s = f.toggle(st, "stiffness_on", "Sehim, eğim, kritik devir ve burulma hesabı")
         a, b = st.columns(2)
-        f.number(a, "gear_mass_kg", "Dişli kütlesi [kg]", 0.5, not on_s)
-        f.number(b, "coupling_mass_kg", "Kaplin kütlesi [kg]", 0.5, not on_s)
-        f.number(a, "e_gpa", "Elastisite modülü E [GPa]", 5.0, not on_s)
-        f.number(b, "g_gpa", "Kayma modülü G [GPa]", 1.0, not on_s)
-        f.number(a, "stiffness_density", "Yoğunluk [kg/m³]", 10.0, not on_s or on_g)
+        f.number(a, "gear_mass_kg", "Dişli kütlesi [kg]", not on_s)
+        f.number(b, "coupling_mass_kg", "Kaplin kütlesi [kg]", not on_s)
+        f.number(a, "e_gpa", "Elastisite modülü E [GPa]", not on_s)
+        f.number(b, "g_gpa", "Kayma modülü G [GPa]", not on_s)
+        f.number(a, "stiffness_density", "Yoğunluk [kg/m³]", not on_s or on_g)
         b.caption("Yuvarlatma ve pah açıksa oradaki yoğunluk kullanılır. İkisi de boşsa 7850 alınır.")
         st.caption("Sınırlar")
         a, b = st.columns(2)
-        f.number(a, "deflection_ratio", "Sehim sınırı / yataklar arası uzaklık", 0.0001, not on_s)
-        f.number(b, "slope_rad", "Eğim sınırı [rad]", 0.0001, not on_s)
-        f.number(a, "critical_low", "Yasak n/n_kr bölgesi, alt", 0.05, not on_s)
-        f.number(b, "critical_high", "Yasak n/n_kr bölgesi, üst", 0.05, not on_s)
-        f.number(a, "twist_rad_per_m", "Önerilen burulma sınırı [rad/m]", 0.001, not on_s)
+        f.number(a, "deflection_ratio", "Sehim sınırı / yataklar arası uzaklık", not on_s)
+        f.number(b, "slope_rad", "Eğim sınırı [rad]", not on_s)
+        f.number(a, "critical_low", "Yasak n/n_kr bölgesi, alt", not on_s)
+        f.number(b, "critical_high", "Yasak n/n_kr bölgesi, üst", not on_s)
+        f.number(a, "twist_rad_per_m", "Önerilen burulma sınırı [rad/m]", not on_s)
     return f.values
 
 
@@ -409,6 +427,7 @@ def render_tabs(result: dict[str, Any], model) -> None:
         if a.fres is not None:
             st.markdown("**Kritik kesitler** (gerilmeler MPa, x ve çaplar mm)")
             st.dataframe(pd.DataFrame(section_rows(a.fres), columns=list(SECTION_COLUMNS)), hide_index=True)
+            st.caption(f"Not: {TORSION_NOTE}")
 
     with charts:
         for caption, path in result["images"]:
@@ -459,6 +478,7 @@ def main() -> None:
 
     with st.sidebar:
         st.subheader("Girdiler")
+        st.caption("Ondalık ayırıcı virgül ya da noktadır (7,5 = 7.5). Binlik ayırıcı yazmayın.")
         st.selectbox("Örnek", sorted(p.stem for p in EXAMPLES.glob("*.yaml")), key="example", on_change=on_example,
                      index=None, placeholder="Örnek seçin")
         st.file_uploader("Kayıtlı tasarımı aç (.yaml)", type=["yaml", "yml"], key=f"upload_{STATE.upload_rev}",
@@ -487,6 +507,8 @@ def main() -> None:
                               "application/yaml", key="get_yaml", on_click="ignore", width="stretch")
     if result["analysis"].stiffness_pending:
         st.info(MASSES_NEEDED)
+    if (order := bearing_order_note(result["analysis"].inp)) is not None:
+        st.info(order)
     # Üst bölüm ve sekmeler, yeni üretilen STEP'in uyarılarını da göstersin diye dosyalardan sonra dolar
     header = st.container()
     render_files(result)

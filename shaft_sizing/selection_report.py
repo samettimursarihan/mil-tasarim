@@ -36,8 +36,8 @@ def fmt_int(value: float) -> str:
 
 def _print_bearing(out, b: BearingResult, speed_rpm: float, life_hours: float, mount: str | None) -> None:
     out("")
-    out(f"■ Yatak {b.label} – x = {fmt(b.x * MM, 1)} mm, kademe {fmt(b.seat.start * MM, 0)}…"
-        f"{fmt(b.seat.end * MM, 0)} mm, iç çap d = {fmt(b.seat.diameter * MM, 0)} mm")
+    out(f"■ Yatak {b.label} – x = {fmt(b.x * MM, 1)} mm, kademe {num_mm(b.seat.start)}…"
+        f"{num_mm(b.seat.end)} mm, iç çap d = {num_mm(b.seat.diameter)} mm")
     if b.unloaded:
         out("  F = 0 N → yüksüz yatak; C_gerekli = 0, ömür ve s0 sonsuz.")
     else:
@@ -76,8 +76,8 @@ def _print_key(out, k: KeyResult) -> None:
     sz = k.size
     element = LOCATION_NAMES[k.spec.location]
     out("")
-    out(f"■ {k.spec.name} – {element.lower()}, x = {fmt(k.x * MM, 1)} mm, d = {fmt(k.diameter * MM, 0)} mm, "
-        f"form {k.spec.form}, göbek {fmt(k.spec.hub_width * MM, 0)} mm "
+    out(f"■ {k.spec.name} – {element.lower()}, x = {fmt(k.x * MM, 1)} mm, d = {num_mm(k.diameter)} mm, "
+        f"form {k.spec.form}, göbek {num_mm(k.spec.hub_width)} mm "
         f"({fmt(k.hub_start * MM, 1)}…{fmt(k.hub_end * MM, 1)} mm)")
     out(f"  Tablo ({fmt(sz.d_low * MM, 0)} < d ≤ {fmt(sz.d_high * MM, 0)}): b×h = {fmt(sz.b * MM, 0)}×"
         f"{fmt(sz.h * MM, 0)}, t1 = {fmt(sz.t1 * MM, 1)}, t2 = {fmt(sz.t2 * MM, 1)}, "
@@ -102,7 +102,7 @@ def _print_key(out, k: KeyResult) -> None:
         out(f"  Sonuç: {k.status} ({'; '.join(k.reasons)})")
         return
     out(f"  Standart boy: L = {fmt(k.length * MM, 0)} mm "
-        f"(Lmax = {fmt(sz.l_max * MM, 0)} mm, göbek = {fmt(k.spec.hub_width * MM, 0)} mm)")
+        f"(Lmax = {fmt(sz.l_max * MM, 0)} mm, göbek = {num_mm(k.spec.hub_width)} mm)")
     l_eff = k.length - sz.b if k.spec.form == "A" else k.length
     out(f"  Gerçek değerler (taşıyıcı boy l = {fmt(l_eff * MM, 0)} mm):")
     out(f"    p_mil   = 2T/(d·t1·l) = {fmt(k.p_shaft * MPA)} MPa ≤ {fmt(k.spec.p_shaft_allow * MPA, 0)} MPa")
@@ -142,7 +142,7 @@ def print_selection_report(inp: ShaftInput, sres: SelectionResult, out: Callable
         left = "uygun" if m.from_left else "engel var"
         right = "uygun" if m.from_right else "engel var"
         result = f"{m.side} uçtan takılır" if m.side else "monte edilemez → YETERSİZ"
-        out(f"  {m.label:<8} x = {fmt(m.x * MM, 1):>6} mm, Ø{fmt(m.seat_diameter * MM, 0)}: "
+        out(f"  {m.label:<8} x = {fmt(m.x * MM, 1):>6} mm, Ø{num_mm(m.seat_diameter)}: "
             f"sol {left}, sağ {right} → {result}")
 
     _heading(out, "4. Çakışma kontrolü (rulman ve göbek genişlikleri)")
