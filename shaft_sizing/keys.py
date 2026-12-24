@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .assembly import GEOM_TOL, DesignError, fits_in_step, mm, seat_step_index, sorted_steps
+from .assembly import GEOM_TOL, DesignError, fits_in_step, mm, num_mm, seat_step_index, sorted_steps
 from .models import KeyInput, ShaftStep
 
 STATUS_OK = "UYGUN"
@@ -24,10 +24,10 @@ class KeySize:
 
 
 _MM = 1e-3
-KEY_TABLE: tuple[KeySize, ...] = tuple(
+KEY_TABLE: tuple[KeySize, ...] = tuple(      # boy sınırları: DIN 6885-1
     KeySize(*(v * _MM for v in row)) for row in (
-        (12, 17, 5, 5, 3.0, 2.3, 10, 50),
-        (17, 22, 6, 6, 3.5, 2.8, 14, 71),
+        (12, 17, 5, 5, 3.0, 2.3, 10, 56),
+        (17, 22, 6, 6, 3.5, 2.8, 14, 70),
         (22, 30, 8, 7, 4.0, 3.3, 18, 90),
         (30, 38, 10, 8, 5.0, 3.3, 22, 110),
         (38, 44, 12, 8, 5.0, 3.3, 28, 140),
@@ -102,7 +102,7 @@ def select_key(spec: KeyInput, x: float, torque: float, steps: tuple[ShaftStep, 
     size = key_size_for(d, label)
     if not fits_in_step(seat, x - spec.hub_width / 2, x + spec.hub_width / 2):
         raise DesignError(f"{label}: göbek ({mm(x - spec.hub_width / 2)}–{mm(x + spec.hub_width / 2)} mm) "
-                          f"oturduğu kademeye ({mm(seat.start)}–{mm(seat.end)} mm, Ø{mm(d, 0)}) sığmıyor; "
+                          f"oturduğu kademeye ({mm(seat.start)}–{mm(seat.end)} mm, Ø{num_mm(d)}) sığmıyor; "
                           "feder ve göbek aynı kademede kalmalı.")
 
     t = abs(torque)
@@ -123,7 +123,7 @@ def select_key(spec: KeyInput, x: float, torque: float, steps: tuple[ShaftStep, 
 
     if not length < spec.hub_width - GEOM_TOL:
         reasons.append(f"feder boyu L = {mm(length, 0)} mm göbek genişliğinden "
-                       f"({mm(spec.hub_width, 0)} mm) kısa değil")
+                       f"({num_mm(spec.hub_width)} mm) kısa değil")
     if not fits_in_step(seat, x - length / 2, x + length / 2):
         reasons.append("feder oturduğu kademeye sığmıyor")
 

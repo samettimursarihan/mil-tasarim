@@ -28,8 +28,10 @@ from .models import (
     ShaftStep,
     StiffnessInput,
 )
+from .stiffness import poisson_ratio, tr_g
 
 POSITION_TOL_MM = 1e-9
+POISSON_RANGE = (0.0, 0.5)
 
 SCHEMA: dict[str, Any] = {
     "power_kw": None,
@@ -201,7 +203,8 @@ MASS_FIELDS = ("gear_mass_kg", "coupling_mass_kg")
 
 
 def _parse_stiffness(data: Any, cad_density: float | None) -> StiffnessInput:
-    _check_item(data, set(MASS_FIELDS), set(STIFFNESS_FIELDS) - set(MASS_FIELDS) | {"limits"}, "stiffness")
+    _check_item(data, set(MASS_FIELDS), set(STIFFNESS_FIELDS) - set(MASS_FIELDS) | {"limits", "shear_deformation"},
+                "stiffness")
     values: dict[str, Any] = {}
 
     def read(value: Any, path: str, label: str, zero_ok: bool = False) -> float:
@@ -218,6 +221,10 @@ def _parse_stiffness(data: Any, cad_density: float | None) -> StiffnessInput:
         values["density_source"] = "stiffness bloğundan"
     if cad_density is not None:
         values["density"], values["density_source"] = cad_density, "cad bloğundan"
+    values["shear_deformation"] = data.get("shear_deformation", True)
+    if not isinstance(values["shear_deformation"], bool):
+        raise InputError("Kayma etkisi ('stiffness.shear_deformation') true ya da false olmalı "
+                         f"(girilen: {values['shear_deformation']!r}).")
 
     limits = data.get("limits") or {}
     _check_item(limits, set(), set(STIFFNESS_LIMITS), "stiffness.limits")
@@ -228,6 +235,12 @@ def _parse_stiffness(data: Any, cad_density: float | None) -> StiffnessInput:
     if not result.critical_low < 1 < result.critical_high:
         raise InputError("Kritik bölge 1'i içermeli: 'stiffness.limits.critical_low' < 1 < 'critical_high' "
                          f"(girilen: {result.critical_low:g}–{result.critical_high:g}).")
+    if result.shear_deformation:
+        nu, (low, high) = poisson_ratio(result.e_modulus, result.g_modulus), POISSON_RANGE
+        if not low - 1e-9 <= nu <= high + 1e-9:
+            raise InputError(f"E ({tr_g(result.e_modulus / 1e9)} GPa) ve G ({tr_g(result.g_modulus / 1e9)} GPa) birbiriyle "
+                             f"uyumsuz: ν = E/(2G) − 1 = {tr_g(nu)}, {tr_g(low)} ile {tr_g(high)} arasında olmalı. "
+                             "Değerleri düzeltin ya da kayma etkisini kapatın.")
     return result
 
 
@@ -374,7 +387,7 @@ def _check_item(item: Any, required: set[str], optional: set[str], path: str) ->
 
 
 def _parse_fatigue(data: Any, re_mpa: float, element_positions_mm: list[float]) -> FatigueInput:
-    _check_keys(data, FATIGUE_SCHEMA, "fatigue")
+    _check_keys(data, FATIGUE_SCHEMA, "fatigue", optional={"torque_ratio"})
 
     root = {"fatigue": data}  # hata mesajlarında tam alan yolu görünsün
     sigma_ed = _positive(root, "fatigue.material.fatigue_strength_mpa", "Sürekli mukavemet σ_eD")
@@ -391,6 +404,11 @@ def _parse_fatigue(data: Any, re_mpa: float, element_positions_mm: list[float]) 
     if surface is None:
         valid = ", ".join(f"'{n}'" for n in SURFACE_NAMES.values())
         raise InputError(f"Bilinmeyen yüzey kalitesi: {surface_raw!r}. Geçerli adlar: {valid}.")
+
+    torque_ratio = _as_number(data.get("torque_ratio", 1), "fatigue.torque_ratio")
+    if not -1 <= torque_ratio <= 1:
+        raise InputError("Burulma oranı Tmin/Tmax ('fatigue.torque_ratio') −1 ile 1 arasında olmalı "
+                         f"(girilen: {torque_ratio:g}).")
 
     # Kademeler
     steps_raw = data["steps"]
@@ -468,6 +486,7 @@ def _parse_fatigue(data: Any, re_mpa: float, element_positions_mm: list[float]) 
         surface=surface,
         steps=tuple(ShaftStep(s * mm, e * mm, d * mm) for s, e, d in steps_mm),
         sections=tuple(sections),
+        torque_ratio=torque_ratio,
     )
 
 

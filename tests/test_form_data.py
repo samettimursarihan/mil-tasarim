@@ -16,6 +16,10 @@ from shaft_sizing.input_loader import InputError
 from tests.test_selection import EXAMPLES
 
 
+def example(name="tasarim_rijitlik"):
+    return yaml.safe_load((EXAMPLES / f"{name}.yaml").read_text(encoding="utf-8"))
+
+
 @pytest.mark.parametrize("text, value", [
     ("7,5", 7.5), ("7.5", 7.5), (" 7,5 ", 7.5), ("0,0005", 0.0005), (",5", 0.5), ("5,", 5), ("-10", -10), ("+3", 3),
     ("−2,5", -2.5), ("5e-4", 0.0005), ("1,5E3", 1500), ("20000", 20000), ("1.500", 1.5), ("1,500", 1.5),
@@ -70,3 +74,48 @@ def test_examples_survive_text_fields(name):
             form[field] = [{c: number_text(v) if isinstance(v, float) else v for c, v in row.items()} for row in value]
     assert form_to_data(form) == data
     assert yaml.safe_load(dump_yaml(form_to_data(form))) == data
+
+
+@pytest.mark.parametrize("ratio, name, number", [
+    (1, "Sabit", None), (0, "Dur-kalk, 0 ile T arası", None), (-1, "Ters dönen, −T ile +T arası", None),
+    (0.5, "Özel oran", 0.5),
+])
+def test_torque_ratio_round_trip(ratio, name, number):
+    data = example()
+    if ratio != 1:
+        data["fatigue"]["torque_ratio"] = ratio
+    form = form_from_data(data)
+    assert (form["torsion"], form["torque_ratio"]) == (name, number)
+    assert form_to_data(form) == data and yaml.safe_load(dump_yaml(form_to_data(form))) == data
+    # 1 açıkça yazılmışsa da kaydedilen dosyaya girmez
+    data["fatigue"]["torque_ratio"] = ratio
+    assert ("torque_ratio" in form_to_data(form_from_data(data))["fatigue"]) == (ratio != 1)
+
+
+def test_custom_ratio_must_be_filled():
+    form = form_from_data(example())
+    form["torsion"] = "Özel oran"
+    with pytest.raises(InputError, match="Burulma oranı Tmin/Tmax boş"):
+        form_to_data(form)
+    form["torque_ratio"] = "−0,25"
+    assert form_to_data(form)["fatigue"]["torque_ratio"] == -0.25
+
+
+def test_shear_deformation_is_written_only_when_off():
+    data = example()
+    for value in (None, True, False):
+        if value is not None:
+            data["stiffness"]["shear_deformation"] = value
+        form = form_from_data(data)
+        assert form["shear_deformation"] is (value is not False)
+        assert form_to_data(form)["stiffness"].get("shear_deformation") is (False if value is False else None)
+
+
+@pytest.mark.parametrize("block, field, value", [
+    ("fatigue", "torque_ratio", "sabit"), ("fatigue", "torque_ratio", True), ("stiffness", "shear_deformation", 1),
+])
+def test_wrong_types_are_reported(block, field, value):
+    data = example()
+    data[block][field] = value
+    with pytest.raises(InputError, match=f"{block}.{field}"):
+        form_from_data(data)

@@ -9,8 +9,8 @@ from tests.test_cad_input import HUB_WARNING, cad_data  # noqa: E402
 from tests.test_selection import EXAMPLES, design_data  # noqa: E402
 
 
-TORSION_NOTE = ("Burulma sabit kabul edilir. Sık ters dönen ya da dur-kalk çalışan millerde gerçek emniyet "
-                "hesaplanandan düşüktür.")
+TORSION_NOTE = ("Burulma sabit kabul edildi. Mil sık ters dönüyor ya da dur-kalk çalışıyorsa burulma türünü "
+                "değiştirin; gerçek emniyet hesaplanandan düşük olur.")
 
 
 def norm(text):
@@ -108,7 +108,7 @@ def test_stage1_only_pdf(tmp_path):
     with make(tmp_path, "ornek.yaml") as doc:
         cover = norm(doc[0].get_text())
         assert "Uygunluk kontrolü yapılmadı" in cover and "15,34 mm" in cover
-        assert "Burulma sabit kabul edilir" not in norm(" ".join(p.get_text() for p in doc))
+        assert "Burulma sabit kabul edildi" not in norm(" ".join(p.get_text() for p in doc))
 
 
 def test_no_heading_left_alone_at_page_bottom(pdf):
@@ -139,3 +139,23 @@ def test_unmountable_part_is_failed_in_pdf_and_terminal(tmp_path, capsys):
 def test_updated_assumptions(text):
     assert "Dış yükler zamanla değişmez; dönen milde eğilme gerilmesi tam değişken olur." in text
     assert "Yük statik olarak alınır" not in text and "yuvarlatma bölgesiyle" in text
+    assert "Eğilme gerilmesi tam değişken, burulma gerilmesi sabittir." in text
+
+
+def test_variable_torsion_and_simple_beam(tmp_path):
+    data = yaml.safe_load((EXAMPLES / "tasarim_rijitlik.yaml").read_text(encoding="utf-8"))
+    data["fatigue"]["torque_ratio"] = 0
+    data["stiffness"]["shear_deformation"] = False
+    with make(tmp_path, data) as doc:
+        body = norm(" ".join(p.get_text() for p in doc))
+    for s in ("Burulma türü dur-kalk, 0 ile T arası",
+              "Not: Burulma türü: dur-kalk, 0 ile T arası. Eğilme ve burulma genliklerinin aynı anda etkidiği, "
+              "çevrim sayısının sınırsız olduğu varsayılır.",
+              "NOT: Burulma değişken: federin emniyet değerlerini (p_mil, p_göbek, τ) değişken yüke göre girin.",
+              "burulma gerilmesi de değişkendir (dur-kalk, 0 ile T arası)",
+              "βk hem eğilme hem burulma genliğine uygulanır",
+              "Kayma etkisi kapalı (basit kiriş teorisi)", "Euler-Bernoulli kiriş elemanları", "29.729"):
+        assert s in body, s
+    for s in ("burulma gerilmesi sabittir", "Burulma sabit", "Dış yükler zamanla değişmez", "Timoshenko",
+              "Kayma etkisi olmasaydı"):
+        assert s not in body, s

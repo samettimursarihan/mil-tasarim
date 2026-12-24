@@ -15,12 +15,15 @@ from typing import Any
 
 import yaml
 
+from .fatigue import TORSION_TYPES
 from .fatigue_tables import SURFACE_NAMES, normalize_surface
 from .input_loader import MASS_FIELDS, InputError, parse_input
 
 MAX_YAML_BYTES = 1024 * 1024
 KEY_LOCATIONS = ("gear", "coupling")
 KEY_FORMS = ("A", "B")
+CUSTOM_TORSION = "Özel oran"
+TORSION_CHOICES = (*TORSION_TYPES, CUSTOM_TORSION)
 
 # form alanı → (YAML yolu, hata mesajındaki ad)
 BASE_FIELDS: dict[str, tuple[str, str]] = {
@@ -208,7 +211,7 @@ def _convert(data: Any) -> dict[str, Any]:
         value = top.get(head)
         form[field] = _number((value or {}).get(tail) if tail else value)
 
-    fat = _dict(top.get("fatigue"), {"material", "surface", "steps", "sections"})
+    fat = _dict(top.get("fatigue"), {"material", "surface", "steps", "sections", "torque_ratio"})
     form["fatigue_on"] = top.get("fatigue") is not None
     material = _dict(fat.get("material"), set(FATIGUE_FIELDS))
     for field in FATIGUE_FIELDS:
@@ -220,6 +223,9 @@ def _convert(data: Any) -> dict[str, Any]:
         if key is None:
             raise _NotRepresentable
         form["surface"] = SURFACE_NAMES[key]
+    ratio = _number(fat.get("torque_ratio", 1))
+    form["torsion"] = next((name for name, value in TORSION_TYPES.items() if value == ratio), CUSTOM_TORSION)
+    form["torque_ratio"] = ratio if form["torsion"] == CUSTOM_TORSION else None
     form["steps"] = _rows(fat.get("steps"), STEP_COLUMNS)
     form["sections"] = _rows(fat.get("sections"), SECTION_COLUMNS)
 
@@ -257,13 +263,16 @@ def _convert(data: Any) -> dict[str, Any]:
     for field in ("sources", "assumptions"):
         form[field] = "\n".join(_text(v) for v in _list(report.get(field)))
 
-    stiff = _dict(top.get("stiffness"), {*STIFFNESS_FIELDS, "density_kg_m3", "limits"})
+    stiff = _dict(top.get("stiffness"), {*STIFFNESS_FIELDS, "density_kg_m3", "limits", "shear_deformation"})
     limits = _dict(stiff.get("limits"), set(STIFFNESS_LIMITS))
     form["stiffness_on"] = top.get("stiffness") is not None
     for source, fields in ((stiff, STIFFNESS_FIELDS), (limits, STIFFNESS_LIMITS)):
         for field, (_, default) in fields.items():
             form[field] = _number(source.get(field, default))
     form["stiffness_density"] = _number(stiff.get("density_kg_m3"))
+    form["shear_deformation"] = stiff.get("shear_deformation", True)
+    if not isinstance(form["shear_deformation"], bool):
+        raise _NotRepresentable
     return form
 
 
@@ -349,6 +358,7 @@ def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
         material = {f: _required(form[f], label) for f, label in FATIGUE_FIELDS.items()}
         if is_blank(form["surface"]):
             raise InputError("Yüzey kalitesi boş. Listeden bir yüzey seçin.")
+        ratio = _required(TORSION_TYPES.get(form["torsion"], form["torque_ratio"]), "Burulma oranı Tmin/Tmax")
         data["fatigue"] = {
             "material": material,
             "surface": form["surface"],
@@ -356,6 +366,8 @@ def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
             "sections": _table(form["sections"], "Kritik kesitler", SECTION_COLUMNS,
                                optional=("beta_k", "alpha_k", "eta_k")),
         }
+        if ratio != 1:
+            data["fatigue"]["torque_ratio"] = ratio
     if form["bearings_on"]:
         data["bearings_design"] = {"life_hours": _required(form["life_hours"], "Hedef rulman ömrü")}
     keys = []
@@ -387,6 +399,8 @@ def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
         block = {f: _required(form[f], label) for f, (label, _) in STIFFNESS_FIELDS.items()}
         if not is_blank(form["stiffness_density"]):
             block["density_kg_m3"] = _required(form["stiffness_density"], "Yoğunluk")
+        if not form["shear_deformation"]:
+            block["shear_deformation"] = False
         block["limits"] = {f: _required(form[f], label) for f, (label, _) in STIFFNESS_LIMITS.items()}
         data["stiffness"] = block
     return data

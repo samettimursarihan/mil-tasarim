@@ -65,6 +65,30 @@ def _fit_labels_vertically(fig, ax, pad: float = 3.0) -> None:
             fig.set_size_inches(w, h * 1.2)
 
 
+def _separate_labels(fig, ax, gap: float = 2.0) -> None:
+    """Üst üste binen etiketleri alttan başlayarak yukarı kaydırır; en üstteki eksene sığana kadar y'yi büyütür."""
+    base = {t: t.xyann for t in ax.texts}
+    for _ in range(20):
+        for t in ax.texts:
+            t.xyann = base[t]
+        fig.canvas.draw()
+        placed: list = []
+        for t in sorted(ax.texts, key=lambda t: t.get_window_extent().y0):
+            box = t.get_window_extent()
+            shift = 0.0
+            for other in placed:            # alttan üste sıralı
+                if box.x0 < other.x1 and box.x1 > other.x0 and box.y0 + shift < other.y1 + gap:
+                    shift = max(shift, other.y1 + gap - box.y0)
+            if shift:
+                t.xyann = (base[t][0], base[t][1] + shift * 72 / fig.dpi)
+                box = t.get_window_extent()
+            placed.append(box)
+        if not placed or max(b.y1 for b in placed) <= ax.get_window_extent().y1:
+            return
+        lo, hi = ax.get_ylim()
+        ax.set_ylim(1.1 * lo, 1.1 * hi)
+
+
 def plot_profile(inp: ShaftInput, fres: FatigueResult, path: str | Path, selection=None,
                  overall: str | None = None) -> Path:
     """Kademeli mil profilini PNG olarak kaydeder."""
@@ -195,9 +219,11 @@ def build_smith_figure(inp: ShaftInput, fres: FatigueResult):
         st = sec.governing.stress
         if st is None:
             continue
-        amp = sec.section.beta_k * st.sigma_bending * MPA / (st.b0.value * b1)
+        amp = sec.section.beta_k * st.sigma_amplitude * MPA / (st.b0.value * b1)
         bars.append((i, sec, st.sigma_mean * MPA, amp))
-    # Aynı σ_m'deki çubukları okunabilirlik için hafifçe yana kaydır (yalnız çizimde)
+    # Aynı σ_m'deki çubukları okunabilirlik için hafifçe yana kaydır (yalnız çizimde). Uzun çubuk
+    # solda durur; sağ üste yazılan etiketler böylece çubukların üstüne binmez.
+    bars.sort(key=lambda b: -b[3])
     m_span = max([m for _, _, m, _ in bars] + [20.0])
     dodge = 0.012 * m_span * 1.6
     shown = []
@@ -239,8 +265,8 @@ def build_smith_figure(inp: ShaftInput, fres: FatigueResult):
         ylim = max(a_max * 1.3, 20.0)
         ax_zoom.set_xlim(-xlim * 0.08, xlim)
         ax_zoom.set_ylim(-ylim, ylim)
-        ax_full.add_patch(Rectangle((-xlim * 0.08, -ylim), xlim * 1.08, 2 * ylim,
-                                    fill=False, ec=TEXT, lw=0.8, ls=":", zorder=6))
+        frame = ax_full.add_patch(Rectangle((-xlim * 0.08, -ylim), xlim * 1.08, 2 * ylim,
+                                            fill=False, ec=TEXT, lw=0.8, ls=":", zorder=6))
         # Aynı noktaya düşen kesitler tek etikette toplanır
         groups: list[list] = []
         for bar in bars_draw:
@@ -263,4 +289,8 @@ def build_smith_figure(inp: ShaftInput, fres: FatigueResult):
     ax_zoom.set_title("Kesitler (yakınlaştırılmış)  ·  çubuk: σ_m ± βk·σ_vg/(b0·b1)\n"
                       "mavi alan: sürekli mukavemet bölgesi; çubuk içinde kalmalı",
                       loc="left", fontsize=10, color=TEXT)
+    if bars:
+        _separate_labels(fig, ax_zoom)
+        lo, hi = ax_zoom.get_ylim()
+        frame.set(y=lo, height=hi - lo)
     return fig, ax_zoom

@@ -50,6 +50,7 @@ class FatigueInput:
     surface: str                 # b1 tablosu anahtarı (ör. 'ince_talas')
     steps: tuple[ShaftStep, ...]
     sections: tuple[NotchSection, ...]
+    torque_ratio: float = 1.0    # R = Tmin/Tmax; 1: sabit, 0: dur-kalk, −1: ters dönen burulma
 
 
 @dataclass(frozen=True)
@@ -111,6 +112,7 @@ class StiffnessInput:
     twist_limit: float = 0.005       # [rad/m], yalnız uyarı
     critical_low: float = 0.85       # yasak n/n_kr bölgesi
     critical_high: float = 1.25
+    shear_deformation: bool = True   # False: basit kiriş teorisi
 
 
 @dataclass(frozen=True)

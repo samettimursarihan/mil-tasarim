@@ -6,14 +6,14 @@ import math
 from collections.abc import Callable
 from pathlib import Path
 
+from .assembly import num_mm
 from .bearings import BearingResult
-from .cad_checks import num_mm
 from .fatigue import STATUS_FAIL, FatigueResult
 from .fatigue_report import fmt_safety
 from .input_loader import DEFAULT_CATALOG
 from .keys import LOCATION_NAMES, KeyResult
 from .models import ShaftInput
-from .report import fmt
+from .report import fmt, key_torsion_note
 from .selection import SelectionResult
 from .stiffness import StiffnessResult
 
@@ -133,6 +133,8 @@ def print_selection_report(inp: ShaftInput, sres: SelectionResult, out: Callable
 
     if sres.keys:
         _heading(out, "2. Federler")
+        if (note := key_torsion_note(inp)) is not None:
+            out(f"Not: {note}")
         for k in sres.keys:
             _print_key(out, k)
 

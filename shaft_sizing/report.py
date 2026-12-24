@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 import numpy as np
 
-from .cad_checks import num_mm
+from .assembly import num_mm
 from .calculations import equivalent_moment
 from .models import ShaftInput, ShaftResult
 
@@ -36,6 +36,13 @@ def bearing_order_note(inp: ShaftInput) -> str | None:
         return None
     return (f"Yataklar soldan sağa sıralandı: A x = {num_mm(inp.bearing_a_x)} mm, "
             f"B x = {num_mm(inp.bearing_b_x)} mm.")
+
+
+def key_torsion_note(inp: ShaftInput) -> str | None:
+    """Burulma değişkense ve feder varsa bilgi notu, yoksa None."""
+    if inp.fatigue is None or inp.fatigue.torque_ratio == 1 or not inp.keys:
+        return None
+    return "Burulma değişken: federin emniyet değerlerini (p_mil, p_göbek, τ) değişken yüke göre girin."
 
 
 def _heading(out: Callable[[str], None], text: str) -> None:

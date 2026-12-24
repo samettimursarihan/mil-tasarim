@@ -439,7 +439,7 @@ def test_possible_thousands_separator_is_pointed_out(at):
 
 
 def test_swapped_bearings_and_torsion_note(at):
-    torsion = [c.value for c in at.caption if c.value.startswith("Not: Burulma sabit kabul edilir. Sık ters dönen")]
+    torsion = [c.value for c in at.caption if c.value.startswith("Not: Burulma sabit kabul edildi. Mil sık ters")]
     assert len(torsion) == 1
     metrics = [(m.label, m.value) for m in at.metric]
     note = "Yataklar soldan sağa sıralandı: A x = 0 mm, B x = 200 mm."
@@ -466,9 +466,9 @@ def test_stiffness_tab_only_with_block(at, downloads):
     assert tab_labels(at).count("Rijitlik") == 2
     assert yaml.safe_load(downloads["tasarim_rijitlik.yaml"]) == example("tasarim_rijitlik")
     table = next(d.value for d in at.dataframe if "Kritik devir" in d.value.columns)
-    assert list(table["n_kr [d/dk]"])[:2] == ["29.729", "56.217"]
+    assert list(table["n_kr [d/dk]"])[:2] == ["29.181", "53.748"]
     assert any("ortalama 0,0126, en büyük 0,0256 rad/m (Ø22 kademesi)" in w.value for w in at.warning)
-    assert any("50.759 d/dk" in c.value for c in at.caption)
+    assert any("49.428 d/dk" in c.value for c in at.caption)
     assert {m.label: m.value for m in at.metric}["Uyarı sayısı"] == "2"
     at.selectbox(key="example").set_value("tasarim_cad").run()
     assert tab_labels(at).count("Rijitlik") == 1
@@ -479,7 +479,7 @@ def test_stiffness_failure_reaches_overall_and_reasons(at):
     widget(at.text_input, "slope_rad").set_value("0,0001")
     at.run()
     assert verdict(at) == ["### GENEL SONUÇ: YETERSİZ"]
-    assert any("A yatağında eğim 2,879·10⁻⁴ rad, sınır 0,0001 rad" in m.value for m in at.markdown)
+    assert any("A yatağında eğim 2,870·10⁻⁴ rad, sınır 0,0001 rad" in m.value for m in at.markdown)
 
 
 MASSES_NEEDED = "Rijitlik hesabı için dişli ve kaplin kütlesini girin (yoksa 0 yazın)."
@@ -508,7 +508,7 @@ def test_switching_stiffness_on_asks_for_masses(at, downloads):
     at.run()
     assert not at.error and MASSES_NEEDED not in [i.value for i in at.info]
     assert verdict(at) == ["### GENEL SONUÇ: UYGUN"]
-    assert analysis(at).stiff.critical[0].speed == pytest.approx(29729, rel=REL)
+    assert analysis(at).stiff.critical[0].speed == pytest.approx(29181, rel=REL)
     widget(at.toggle, "stiffness_on").set_value(False)
     at.run()
     assert snapshot(at) == before and MASSES_NEEDED not in [i.value for i in at.info]
@@ -521,3 +521,67 @@ def test_zero_masses_are_accepted(at):
         widget(at.text_input, field).set_value("0")
     at.run()
     assert not at.error and analysis(at).stiff is not None and verdict(at) == ["### GENEL SONUÇ: UYGUN"]
+
+
+def test_shear_switch(at, downloads):
+    at.selectbox(key="example").set_value("tasarim_rijitlik").run()
+    assert widget(at.toggle, "shear_deformation").value is True
+    assert any(c.value == "Kapalıyken ders kitaplarındaki basit kiriş teorisi kullanılır." for c in at.caption)
+    widget(at.toggle, "shear_deformation").set_value(False)
+    at.run()
+    assert not at.error and analysis(at).stiff.critical[0].speed == pytest.approx(29729, rel=REL)
+    raw = downloads["tasarim_rijitlik.yaml"]
+    assert yaml.safe_load(raw)["stiffness"]["shear_deformation"] is False
+    at.selectbox(key="example").set_value("tasarim").run()
+    upload(at, raw)
+    assert widget(at.toggle, "shear_deformation").value is False
+
+
+def test_incompatible_moduli_are_reported(at):
+    at.selectbox(key="example").set_value("tasarim_rijitlik").run()
+    type_in(at, "g_gpa", "60")
+    assert_only_error(at, "birbiriyle uyumsuz", "ν = E/(2G) − 1 = 0,75, 0 ile 0,5 arasında olmalı")
+    widget(at.toggle, "shear_deformation").set_value(False)
+    at.run()
+    assert not at.error and verdict(at) == ["### GENEL SONUÇ: UYGUN"]
+
+
+# ------------------------------------------------------------------ burulma türü
+
+def test_torsion_type(at, downloads):
+    choice = widget(at.selectbox, "torsion")
+    assert choice.label == "Burulma türü" and choice.value == "Sabit"
+    assert choice.options == ["Sabit", "Dur-kalk, 0 ile T arası", "Ters dönen, −T ile +T arası", "Özel oran"]
+
+    def ratio_shown():
+        return any(w.key.startswith("torque_ratio") for w in at.text_input)
+
+    def select(name):
+        widget(at.selectbox, "torsion").set_value(name)
+        at.run()
+    assert not ratio_shown() and "torque_ratio" not in yaml.safe_load(downloads["tasarim_cad.yaml"])["fatigue"]
+    metrics = {}
+    for name, ratio in (("Dur-kalk, 0 ile T arası", 0), ("Ters dönen, −T ile +T arası", -1)):
+        select(name)
+        assert not at.error and not ratio_shown() and analysis(at).inp.fatigue.torque_ratio == ratio
+        assert yaml.safe_load(downloads["tasarim_cad.yaml"])["fatigue"]["torque_ratio"] == ratio
+        metrics[ratio] = {m.label: m.value for m in at.metric}["En düşük S_yorulma"]
+        assert any(c.value.startswith(f"Not: Burulma türü: {name[0].lower()}{name[1:]}.") for c in at.caption)
+        assert any("**NOT:** Burulma değişken: federin" in i.value for i in at.info)
+    assert metrics == {0: "5,884", -1: "3,244"}
+
+    select("Özel oran")
+    assert ratio_shown()
+    assert_only_error(at, "Burulma oranı Tmin/Tmax boş")
+    type_in(at, "torque_ratio", "0,5")
+    assert not at.error and analysis(at).inp.fatigue.torque_ratio == 0.5
+    assert any("Burulma türü: özel oran, Tmin/Tmax = 0,5." in c.value for c in at.caption)
+    raw = downloads["tasarim_cad.yaml"]
+    type_in(at, "torque_ratio", "1,5")
+    assert_only_error(at, "Tmin/Tmax", "−1 ile 1 arasında olmalı")
+
+    at.selectbox(key="example").set_value("tasarim").run()
+    assert widget(at.selectbox, "torsion").value == "Sabit" and not ratio_shown()
+    upload(at, raw)
+    assert widget(at.selectbox, "torsion").value == "Özel oran"
+    assert widget(at.text_input, "torque_ratio").value == "0,5"

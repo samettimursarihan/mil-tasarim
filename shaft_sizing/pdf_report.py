@@ -36,11 +36,19 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-from .cad_checks import CadCheckResult, Notice, num_mm
+from .assembly import num_mm
+from .cad_checks import CadCheckResult, Notice
 from .cad_model import ModelResult
 from .cad_report import print_cad_report
 from .fatigue import STATUS_FAIL, FatigueResult
-from .fatigue_report import SECTION_COLUMNS, TORSION_NOTE, print_fatigue_report, section_rows
+from .fatigue_report import (
+    SECTION_COLUMNS,
+    VARIABLE_TORSION_NOTE,
+    print_fatigue_report,
+    section_rows,
+    torsion_name,
+    torsion_note,
+)
 from .fatigue_tables import SURFACE_NAMES
 from .keys import LOCATION_NAMES
 from .models import ShaftInput, ShaftResult
@@ -73,8 +81,10 @@ DEFAULT_SOURCES = (
     "İlgili standartlar: ISO 281 (dinamik yük sayısı ve ömür), ISO 76 (statik yük sayısı), "
     "DIN 6885 (paralel kamalar). Bu rapor standartlara uygunluk belgesi değildir.",
 )
+CONSTANT_LOAD = "Dış yükler zamanla değişmez; dönen milde eğilme gerilmesi tam değişken olur."
+VARIABLE_LOAD = ("Kuvvet ve momentler iletilen en büyük torkla hesaplanır; dönen milde eğilme gerilmesi tam "
+                 "değişken olur.")
 STAGE1_ASSUMPTIONS = (
-    "Dış yükler zamanla değişmez; dönen milde eğilme gerilmesi tam değişken olur.",
     "Yataklar basit mesnettir ve moment taşımaz.",
     "Mil, dişli ve kaplin ağırlıkları ihmal edilir. Kaplin yalnızca tork iletir.",
     "Ft yatay, Fr düşey düzlemde etkiyen tekil kuvvetlerdir. Eksenel yük yoktur.",
@@ -82,10 +92,12 @@ STAGE1_ASSUMPTIONS = (
     "1. aşamanın d_min değeri sabit çaplı, dolu ve çentiksiz mil içindir.",
     "Enine kesme kuvvetinin kayma gerilmesi ihmal edilir.",
 )
-STAGE2_ASSUMPTIONS = (
+CONSTANT_TORSION = (
     "Eğilme gerilmesi tam değişken, burulma gerilmesi sabittir.",
-    "Smith diyagramının üst sınırı tan36° eğimli doğrudur ve σ_eAk'de kesilir.",
     "βk yalnızca eğilme genliğine uygulanır; akma kontrolüne girmez.",
+)
+STAGE2_ASSUMPTIONS = (
+    "Smith diyagramının üst sınırı tan36° eğimli doğrudur ve σ_eAk'de kesilir.",
     "Kademe geçişinde küçük çap kullanılır. Yuvarlatma yarıçapı βk'yi otomatik değiştirmez.",
     "b0 ve b1 tablolarında doğrusal interpolasyon yapılır; aralık dışında uç değer kullanılır.",
 )
@@ -101,12 +113,15 @@ STAGE4_ASSUMPTIONS = (
     "Yuvarlatma uyarısı, yuvarlatma bölgesiyle (omuzdan küçük çap tarafına r kadar) kesişen rulman ve "
     "göbekler için verilir. Omuza tam değmeyen elemanda da r'den büyük pah istenir; bu güvenli taraftadır.",
 )
+SHEAR_MODEL = ("Rijitlik hesabı Timoshenko kiriş modelidir; kayma şekil değişimi ve kesitlerin dönme eylemsizliği "
+               "hesaba katılır. Eğim, kesitin dönmesidir.")
+SIMPLE_MODEL = ("Rijitlik hesabı basit kiriş (Euler-Bernoulli) modelidir; kayma şekil değişimi ve kesitlerin dönme "
+                "eylemsizliği yoktur.")
 STAGE5_ASSUMPTIONS = (
-    "Rijitlik hesabı Euler-Bernoulli kiriş modelidir; kayma şekil değişimi ve kesitlerin dönme eylemsizliği yoktur.",
     "Yataklar rijit basit mesnettir. Gerçek rulman ve yatak yuvaları esnektir; bu yüzden gerçek kritik "
     "devir hesaplanandan düşük, gerçek sehim daha büyük olur.",
     "Feder yuvalarının rijitliği azaltması ve göbeklerin rijitliğe katkısı ihmal edilir.",
-    "Dişli ve kaplin noktasal kütledir; jiroskopik etki ve dönme eylemsizliği hesaba katılmaz.",
+    "Dişli ve kaplin noktasal kütledir; bunların dönme eylemsizliği ve jiroskopik etki hesaba katılmaz.",
     "Sehim yalnızca dişli kuvvetinden hesaplanır; ağırlıkların sehmi katılmaz. Yalnız ilk üç kritik devir kontrol edilir.",
     "Burulma sınırı öneridir; aşılması yalnızca uyarı verir.",
 )
@@ -260,7 +275,8 @@ def _inputs(d: ReportData) -> list:
         m = fat.material
         rows += [["σ_eD / σ_eAk", f"{fmt(m.fatigue_strength * MPA, 1)} / {fmt(m.bending_yield * MPA, 1)} MPa"],
                  ["Rm / τ_em", f"{fmt(m.tensile_strength * MPA, 1)} / {fmt(m.shear_allowable * MPA, 1)} MPa"],
-                 ["Yüzey kalitesi", SURFACE_NAMES[fat.surface]]]
+                 ["Yüzey kalitesi", SURFACE_NAMES[fat.surface]],
+                 ["Burulma türü", torsion_name(fat.torque_ratio)]]
     if inp.bearing_design is not None:
         rows.append(["Hedef rulman ömrü Lh", f"{fmt_int(inp.bearing_design.life_hours)} saat"])
     if inp.cad is not None:
@@ -268,7 +284,8 @@ def _inputs(d: ReportData) -> list:
                  ["Yoğunluk ρ", f"{fmt(inp.cad.density, 0)} kg/m³"]]
     if inp.stiffness is not None:
         st = inp.stiffness
-        rows += [["E / G", f"{tr_g(st.e_modulus / 1e9)} / {tr_g(st.g_modulus / 1e9)} GPa"],
+        rows += [["Kayma etkisi", "hesaba katıldı" if st.shear_deformation else "kapalı (basit kiriş teorisi)"],
+                 ["E / G", f"{tr_g(st.e_modulus / 1e9)} / {tr_g(st.g_modulus / 1e9)} GPa"],
                  ["Dişli / kaplin kütlesi", f"{tr_g(st.gear_mass)} / {tr_g(st.coupling_mass)} kg"],
                  ["Rijitlikte yoğunluk", f"{tr_g(st.density)} kg/m³ ({st.density_source})"],
                  ["Sehim / eğim sınırı", f"{tr_g(st.deflection_ratio)}·l / {tr_g(st.slope_limit)} rad"],
@@ -381,7 +398,7 @@ def _summary(d: ReportData) -> list:
             list(SECTION_COLUMNS),
             rows, [1.35, 2.3, .8, .95, 1.15, 1.15, 1.3, 1.1, 1.8, 1.35, 1.15, 1.9], markup=(11,)),
             Paragraph(f"b1 = {fmt(d.fres.b1.value, 3)}; ön çap = {fmt(d.fres.pre_diameter * MM)} mm", SMALL),
-            Paragraph(f"<b>Not:</b> {escape(TORSION_NOTE)}", BODY)]
+            Paragraph(f"<b>Not:</b> {escape(torsion_note(d.inp.fatigue.torque_ratio))}", BODY)]
     if d.stiff is not None:
         flow += [Paragraph("Rijitlik (sehimde artı: yük yönü)", H2), _table(
             list(STIFFNESS_COLUMNS), [r[:-1] + [_status_or_dash(r[-1])] for r in stiffness_rows(d.stiff)],
@@ -425,15 +442,21 @@ def _figures(d: ReportData) -> list:
 
 
 def _assumptions_and_sources(d: ReportData) -> list:
-    items = list(STAGE1_ASSUMPTIONS)
+    ratio = d.inp.fatigue.torque_ratio if d.inp.fatigue is not None else 1.0
+    items = [CONSTANT_LOAD if ratio == 1 else VARIABLE_LOAD, *STAGE1_ASSUMPTIONS]
     if d.fres is not None:
+        items += CONSTANT_TORSION if ratio == 1 else (
+            f"Eğilme gerilmesi tam değişkendir; burulma gerilmesi de değişkendir ({torsion_name(ratio)}).",
+            VARIABLE_TORSION_NOTE,
+            "βk hem eğilme hem burulma genliğine uygulanır; akma kontrolüne girmez.",
+        )
         items += STAGE2_ASSUMPTIONS
     if d.sres is not None:
         items += STAGE3_ASSUMPTIONS
     if d.cad is not None or d.model is not None:
         items += STAGE4_ASSUMPTIONS
     if d.stiff is not None:
-        items += STAGE5_ASSUMPTIONS
+        items += (SHEAR_MODEL if d.inp.stiffness.shear_deformation else SIMPLE_MODEL, *STAGE5_ASSUMPTIONS)
     cad = d.inp.cad
     flow: list = [PageBreak(), Paragraph("F. Varsayımlar", H1), Paragraph("Yöntem varsayımları", H2),
                   *_bullets(items)]

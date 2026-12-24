@@ -4,12 +4,24 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from .cad_checks import KIND_WARNING, num_mm
+from .assembly import num_mm
+from .cad_checks import KIND_WARNING
 from .fatigue import STATUS_FAIL
 from .models import ShaftInput
 from .report import fmt
 from .selection import STATUS_OK
-from .stiffness import RPM, Peak, StiffnessResult, area, sci, second_moment, tr_g, tr_int
+from .stiffness import (
+    RPM,
+    Peak,
+    StiffnessResult,
+    area,
+    poisson_ratio,
+    sci,
+    second_moment,
+    shear_coefficient,
+    tr_g,
+    tr_int,
+)
 
 UM = 1e6
 NO_CHECK = "–"
@@ -83,9 +95,16 @@ def print_stiffness_report(inp: ShaftInput, r: StiffnessResult, overall: str,
     out(f"Dişli kütlesi = {tr_g(st.gear_mass)} kg, kaplin kütlesi = {tr_g(st.coupling_mass)} kg")
 
     _heading(out, "1. Kiriş modeli")
-    out(f"Euler-Bernoulli sonlu elemanları: {len(r.beam.x) - 1} eleman, {len(r.beam.x)} düğüm. "
-        "Yataklar rijit basit mesnet (y = 0).")
-    out("I = πd⁴/64, kütle/boy = ρ·πd²/4")
+    mesh = f"{len(r.beam.x) - 1} eleman, {len(r.beam.x)} düğüm. Yataklar rijit basit mesnet (y = 0)."
+    if r.simple is not None:
+        nu = poisson_ratio(st.e_modulus, st.g_modulus)
+        out(f"Timoshenko kiriş elemanları (kayma etkisi hesaba katıldı): {mesh}")
+        out(f"ν = E/(2G) − 1 = {e_gpa}/(2·{g_gpa}) − 1 = {fmt(nu, 4)}")
+        out(f"κ = 6(1 + ν)/(7 + 6ν) = {fmt(shear_coefficient(nu), 4)} (dolu dairesel kesit)")
+        out("Elemanın kayma sayısı = 12·E·I/(κ·G·A·L²), L: eleman boyu. Eğim θ, kesitin dönmesidir.")
+    else:
+        out(f"Euler-Bernoulli kiriş elemanları (basit kiriş teorisi, kayma etkisi kapalı): {mesh}")
+    out("I = πd⁴/64, A = πd²/4, kütle/boy = ρ·A")
     for s in fat.steps:
         i = second_moment(s.diameter)
         out(f"  {num_mm(s.start)}…{num_mm(s.end)} mm, Ø{num_mm(s.diameter)}: I = {fmt(i * 1e12, 0)} mm⁴, "
@@ -107,10 +126,14 @@ def print_stiffness_report(inp: ShaftInput, r: StiffnessResult, overall: str,
         f"→ {STATUS_OK if r.deflection_ok else STATUS_FAIL}")
     out(f"  |θ|max = {sci(abs(r.slope_max.value))} rad ({_where(r, r.slope_max)}) "
         f"{'≤' if r.slope_ok else '>'} {tr_g(r.slope_limit)} rad → {STATUS_OK if r.slope_ok else STATUS_FAIL}")
+    if r.simple is not None:
+        out(f"Kayma etkisi olmasaydı: dişlide sehim {_um(r.simple.y_gear)}, en büyük sehim "
+            f"{_um(abs(r.simple.y_max.value))}, n_kr1 {tr_int(r.simple.first_speed)} d/dk")
 
     _heading(out, "3. Kritik devirler")
     out("det(K − ω²·M) = 0, n_kr = 60·ω/(2π)")
-    out("M: milin yayılı kütlesi (tutarlı kütle matrisi) + dişli ve kaplinin noktasal kütleleri")
+    rotary = " ve kesitlerin dönme eylemsizliği" if r.simple is not None else ""
+    out(f"M: milin yayılı kütlesi (tutarlı kütle matrisi){rotary} + dişli ve kaplinin noktasal kütleleri")
     for c in r.critical:
         out(f"  n_kr{c.mode} = {tr_int(c.speed)} d/dk, n/n_kr{c.mode} = {fmt(r.speed, 1)}/{tr_int(c.speed)} = "
             f"{fmt(c.ratio, 4)} → {'KRİTİK BÖLGEDE' if c.in_zone else 'bölge dışında'}")

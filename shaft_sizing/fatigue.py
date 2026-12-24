@@ -23,6 +23,13 @@ STATUS_FAIL = "YETERSİZ"
 STATUS_UNLOADED = "YÜKSÜZ"
 MISSING_SUFFIX = " (eksik kesit var)"
 
+# Burulma türü (arayüzdeki ad) → R = Tmin/Tmax. Diğer oranlar "Özel oran"dır.
+TORSION_TYPES: dict[str, float] = {
+    "Sabit": 1.0,
+    "Dur-kalk, 0 ile T arası": 0.0,
+    "Ters dönen, −T ile +T arası": -1.0,
+}
+
 
 # ------------------------------------------------------------------ temel formüller
 
@@ -37,13 +44,24 @@ def beta_from_alpha_eta(alpha_k: float, eta_k: float) -> float:
 
 
 def bending_stress(moment: float, diameter: float) -> float:
-    """σ_vg = 32M/(πd³) [Pa]."""
+    """σ_eg = 32M/(πd³), dönen milde tam değişken eğilmenin genliği [Pa]."""
     return 32.0 * abs(moment) / (math.pi * diameter**3)
 
 
-def mean_equivalent_stress(torque: float, diameter: float) -> float:
-    """σ_vm = √3·16T/(πd³) [Pa]."""
+def torsion_equivalent_stress(torque: float, diameter: float) -> float:
+    """√3·τ, τ = 16T/(πd³); T iletilen (en büyük) tork [Pa]."""
     return math.sqrt(3.0) * 16.0 * abs(torque) / (math.pi * diameter**3)
+
+
+def mean_equivalent_stress(torque: float, diameter: float, torque_ratio: float = 1.0) -> float:
+    """σ_vm = √3·τ_bd, τ_bd = τ(1+R)/2 [Pa]."""
+    return torsion_equivalent_stress(torque, diameter) * ((1.0 + torque_ratio) / 2.0)
+
+
+def amplitude_equivalent_stress(moment: float, torque: float, diameter: float, torque_ratio: float = 1.0) -> float:
+    """σ_vg = √(σ_eg² + 3τ_bg²), τ_bg = τ(1−R)/2 [Pa]."""
+    return math.hypot(bending_stress(moment, diameter),
+                      torsion_equivalent_stress(torque, diameter) * ((1.0 - torque_ratio) / 2.0))
 
 
 def smith_limit(sigma_mean: float, fatigue_strength: float, bending_yield: float) -> float:
@@ -51,18 +69,18 @@ def smith_limit(sigma_mean: float, fatigue_strength: float, bending_yield: float
     return min(fatigue_strength - sigma_mean * (1.0 - TAN36), bending_yield - sigma_mean)
 
 
-def fatigue_safety(smith: float, b0: float, b1: float, beta_k: float, sigma_bending: float) -> float:
+def fatigue_safety(smith: float, b0: float, b1: float, beta_k: float, sigma_amplitude: float) -> float:
     """S_yorulma = σ_ed'·b0·b1/(βk·σ_vg). σ_vg = 0 → ∞; σ_ed' ≤ 0 → 0 (yetersiz)."""
-    if sigma_bending == 0.0:
+    if sigma_amplitude == 0.0:
         return math.inf
     if smith <= 0.0:
         return 0.0
-    return smith * b0 * b1 / (beta_k * sigma_bending)
+    return smith * b0 * b1 / (beta_k * sigma_amplitude)
 
 
-def yield_safety(yield_strength: float, sigma_bending: float, sigma_mean: float) -> float:
-    """S_akma = Re/√(σ_vg² + σ_vm²)."""
-    eq = math.hypot(sigma_bending, sigma_mean)
+def yield_safety(yield_strength: float, sigma_bending: float, sigma_torsion: float) -> float:
+    """S_akma = Re/√(σ_eg² + 3τ²). sigma_torsion = √3·τ tam torkladır; burulma türüne bağlı değildir."""
+    eq = math.hypot(sigma_bending, sigma_torsion)
     return math.inf if eq == 0.0 else yield_strength / eq
 
 
@@ -76,8 +94,10 @@ def zero_if_negligible(value: float, reference: float) -> float:
 @dataclass(frozen=True)
 class StressState:
     diameter: float
-    sigma_bending: float     # σ_vg
+    sigma_bending: float     # σ_eg
+    sigma_torsion: float     # √3·τ, tam torkla
     sigma_mean: float        # σ_vm
+    sigma_amplitude: float   # σ_vg
     smith: float             # σ_ed'
     b0: TableValue
     safety_fatigue: float
@@ -87,26 +107,35 @@ class StressState:
     def safety(self) -> float:
         return min(self.safety_fatigue, self.safety_yield)
 
+    @property
+    def no_fatigue(self) -> bool:
+        """Gerilme zamanla değişmiyor (σ_vg = 0): yorulma yok."""
+        return self.sigma_amplitude == 0.0
+
 
 def evaluate_stress(moment: float, torque: float, diameter: float, beta_k: float, b1: float,
-                    material: FatigueMaterial, yield_strength: float) -> StressState:
-    s_vg = bending_stress(moment, diameter)
-    s_vm = mean_equivalent_stress(torque, diameter)
+                    material: FatigueMaterial, yield_strength: float, torque_ratio: float = 1.0) -> StressState:
+    s_eg = bending_stress(moment, diameter)
+    s_t = torsion_equivalent_stress(torque, diameter)
+    s_vm = mean_equivalent_stress(torque, diameter, torque_ratio)
+    s_vg = amplitude_equivalent_stress(moment, torque, diameter, torque_ratio)
     smith = smith_limit(s_vm, material.fatigue_strength, material.bending_yield)
     b0 = size_factor(diameter)
     return StressState(
         diameter=diameter,
-        sigma_bending=s_vg,
+        sigma_bending=s_eg,
+        sigma_torsion=s_t,
         sigma_mean=s_vm,
+        sigma_amplitude=s_vg,
         smith=smith,
         b0=b0,
         safety_fatigue=fatigue_safety(smith, b0.value, b1, beta_k, s_vg),
-        safety_yield=yield_safety(yield_strength, s_vg, s_vm),
+        safety_yield=yield_safety(yield_strength, s_eg, s_t),
     )
 
 
 def required_diameter(moment: float, torque: float, beta_k: float, b1: float, material: FatigueMaterial,
-                      yield_strength: float, target: float) -> float | None:
+                      yield_strength: float, target: float, torque_ratio: float = 1.0) -> float | None:
     """S_yorulma ≥ S ve S_akma ≥ S koşullarını birlikte sağlayan en küçük çap [m].
 
     b0 çapla değiştiği için kapalı çözüm yoktur: logaritmik tarama + ikiye bölme.
@@ -116,7 +145,7 @@ def required_diameter(moment: float, torque: float, beta_k: float, b1: float, ma
         return None
 
     def ok(d: float) -> bool:
-        return evaluate_stress(moment, torque, d, beta_k, b1, material, yield_strength).safety >= target
+        return evaluate_stress(moment, torque, d, beta_k, b1, material, yield_strength, torque_ratio).safety >= target
 
     n = 400
     ratio = (SEARCH_D_MAX / SEARCH_D_MIN) ** (1.0 / (n - 1))
@@ -253,10 +282,11 @@ def analyze_section(inp: ShaftInput, res: ShaftResult, section: NotchSection, b1
         if m == 0.0 and t == 0.0:
             sides.append(SideResult(side, m, t, None, None))
             continue
-        stress = evaluate_stress(m, t, d, section.beta_k, b1, fat.material, inp.yield_strength)
-        req = required_diameter(m, t, section.beta_k, b1, fat.material, inp.yield_strength, inp.safety_factor)
+        stress = evaluate_stress(m, t, d, section.beta_k, b1, fat.material, inp.yield_strength, fat.torque_ratio)
+        req = required_diameter(m, t, section.beta_k, b1, fat.material, inp.yield_strength, inp.safety_factor,
+                                fat.torque_ratio)
         sides.append(SideResult(side, m, t, stress, req))
-        if m != 0.0 and stress.smith <= 0.0:
+        if not stress.no_fatigue and stress.smith <= 0.0:
             warnings.append(f"{section.name}: Smith sınırı σ_ed' ≤ 0, kesit yorulmaya karşı yetersiz.")
         if req is not None and size_factor(req).out_of_range:
             req_txt = f"{req * 1e3:.2f}".replace(".", ",")

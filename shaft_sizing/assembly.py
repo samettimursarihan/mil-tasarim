@@ -21,6 +21,11 @@ def mm(value: float, digits: int = 1) -> str:
     return f"{value * 1e3:.{digits}f}".replace(".", ",")
 
 
+def num_mm(value: float) -> str:
+    """m → mm; gereksiz sıfır yazmadan, virgüllü."""
+    return f"{value * 1e3:g}".replace(".", ",")
+
+
 def sorted_steps(steps: tuple[ShaftStep, ...]) -> list[ShaftStep]:
     return sorted(steps, key=lambda s: s.start)
 

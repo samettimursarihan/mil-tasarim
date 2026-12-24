@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .assembly import GEOM_TOL, DesignError, fits_in_step, mm, seat_step_index, sorted_steps
+from .assembly import GEOM_TOL, DesignError, fits_in_step, mm, num_mm, seat_step_index, sorted_steps
 from .models import BearingSpec, ShaftStep
 
 STATUS_OK = "UYGUN"
@@ -71,7 +71,7 @@ def select_bearing(label: str, x: float, force: float, steps: tuple[ShaftStep, .
     if not same_bore:
         bores = sorted({round(b.bore * 1e3, 6) for b in catalog})
         listed = ", ".join(f"{d:g}" for d in bores)
-        raise DesignError(f"Yatak {label}: kademe çapı Ø{mm(seat.diameter, 0)} mm için katalogda rulman yok. "
+        raise DesignError(f"Yatak {label}: kademe çapı Ø{num_mm(seat.diameter)} mm için katalogda rulman yok. "
                           f"Katalogdaki iç çaplar: {listed} mm.")
 
     force = abs(force)

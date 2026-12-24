@@ -5,11 +5,12 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 
-from .cad_checks import num_mm
+from .assembly import num_mm
 from .calculations import torque_from_power
 from .fatigue import (
     STATUS_UNLOADED,
     TAN36,
+    TORSION_TYPES,
     FatigueResult,
     SectionResult,
     SideResult,
@@ -20,8 +21,30 @@ from .report import fmt, side_label
 
 MPA = 1e-6
 MM = 1e3
-TORSION_NOTE = ("Burulma sabit kabul edilir. Sık ters dönen ya da dur-kalk çalışan millerde gerçek emniyet "
-                "hesaplanandan düşüktür.")
+SQRT3 = math.sqrt(3.0)
+CONSTANT_TORSION_NOTE = ("Burulma sabit kabul edildi. Mil sık ters dönüyor ya da dur-kalk çalışıyorsa burulma türünü "
+                         "değiştirin; gerçek emniyet hesaplanandan düşük olur.")
+VARIABLE_TORSION_NOTE = ("Eğilme ve burulma genliklerinin aynı anda etkidiği, çevrim sayısının sınırsız olduğu "
+                         "varsayılır.")
+
+
+def _ratio(value: float) -> str:
+    return f"{value:g}".replace(".", ",").replace("-", "−")
+
+
+def torsion_name(ratio: float, custom: str = "özel oran, Tmin/Tmax = {}") -> str:
+    """'dur-kalk, 0 ile T arası' gibi; adı olmayan oranda 'özel oran, Tmin/Tmax = 0,5'."""
+    for name, value in TORSION_TYPES.items():
+        if ratio == value:
+            return name[0].lower() + name[1:]
+    return custom.format(_ratio(ratio))
+
+
+def torsion_note(ratio: float) -> str:
+    """Yorulma sonucunun altındaki burulma notu (terminal, PDF ve arayüz)."""
+    if ratio == 1:
+        return CONSTANT_TORSION_NOTE
+    return f"Burulma türü: {torsion_name(ratio)}. {VARIABLE_TORSION_NOTE}"
 
 
 def _heading(out: Callable[[str], None], text: str) -> None:
@@ -47,10 +70,18 @@ def _print_side(out, inp: ShaftInput, sec: SectionResult, side: SideResult, b1: 
         return
     st = side.stress
     d = sec.diameter
-    out("    σ_vg = 32M/(πd³)")
-    out(f"         = 32·{fmt(side.moment, 3)}/(π·{fmt(d, 4)}³) = {fmt(st.sigma_bending * MPA)} MPa")
-    out("    σ_vm = √3·16T/(πd³)")
-    out(f"         = √3·16·{fmt(side.torque, 3)}/(π·{fmt(d, 4)}³) = {fmt(st.sigma_mean * MPA)} MPa")
+    ratio = _ratio(fat.torque_ratio) if fat.torque_ratio >= 0 else f"({_ratio(fat.torque_ratio)})"
+    s_eg, tau = fmt(st.sigma_bending * MPA), fmt(st.sigma_torsion / SQRT3 * MPA)
+    tau_m = fmt(st.sigma_mean / SQRT3 * MPA)
+    tau_a = fmt(st.sigma_torsion / SQRT3 * (1 - fat.torque_ratio) / 2 * MPA)
+    out("    σ_eg = 32M/(πd³)")
+    out(f"         = 32·{fmt(side.moment, 3)}/(π·{fmt(d, 4)}³) = {s_eg} MPa")
+    out("    τ = 16T/(πd³)")
+    out(f"      = 16·{fmt(side.torque, 3)}/(π·{fmt(d, 4)}³) = {tau} MPa")
+    out(f"    τ_bd = τ·(1 + R)/2 = {tau}·(1 + {ratio})/2 = {tau_m} MPa")
+    out(f"    τ_bg = τ·(1 − R)/2 = {tau}·(1 − {ratio})/2 = {tau_a} MPa")
+    out(f"    σ_vm = √3·τ_bd = √3·{tau_m} = {fmt(st.sigma_mean * MPA)} MPa")
+    out(f"    σ_vg = √(σ_eg² + 3τ_bg²) = √({s_eg}² + 3·{tau_a}²) = {fmt(st.sigma_amplitude * MPA)} MPa")
     s_ed, s_eak = fat.material.fatigue_strength * MPA, fat.material.bending_yield * MPA
     t1 = s_ed - st.sigma_mean * MPA * (1 - TAN36)
     t2 = s_eak - st.sigma_mean * MPA
@@ -60,17 +91,16 @@ def _print_side(out, inp: ShaftInput, sec: SectionResult, side: SideResult, b1: 
     out(f"          = min[{fmt(t1)}, {fmt(t2)}] = {fmt(st.smith * MPA)} MPa")
     warn = "  (tablo dışı, uç değer)" if st.b0.out_of_range else ""
     out(f"    b0(d = {fmt(d * MM, 1)} mm) = {fmt(st.b0.value, 4)}{warn}")
-    if side.moment == 0.0:
-        out("    S_yorulma: M = 0 → yorulma yok (S = ∞)")
+    if st.no_fatigue:
+        out("    S_yorulma: σ_vg = 0 → yorulma yok (S = ∞)")
     elif st.smith <= 0:
         out("    S_yorulma: σ_ed' ≤ 0 → kesit yorulmaya karşı YETERSİZ (S = 0)")
     else:
         out("    S_yorulma = σ_ed'·b0·b1/(βk·σ_vg)")
         out(f"              = {fmt(st.smith * MPA)}·{fmt(st.b0.value, 4)}·{fmt(b1, 4)}/"
-            f"({fmt(sec.section.beta_k, 3)}·{fmt(st.sigma_bending * MPA)}) = {fmt_safety(st.safety_fatigue)}")
-    out("    S_akma = Re/√(σ_vg² + σ_vm²)")
-    out(f"           = {fmt(inp.yield_strength * MPA, 1)}/√({fmt(st.sigma_bending * MPA)}² + "
-        f"{fmt(st.sigma_mean * MPA)}²) = {fmt_safety(st.safety_yield)}")
+            f"({fmt(sec.section.beta_k, 3)}·{fmt(st.sigma_amplitude * MPA)}) = {fmt_safety(st.safety_fatigue)}")
+    out("    S_akma = Re/√(σ_eg² + 3τ²), tam torkla")
+    out(f"           = {fmt(inp.yield_strength * MPA, 1)}/√({s_eg}² + 3·{tau}²) = {fmt_safety(st.safety_yield)}")
     if side.required is not None:
         out(f"    Gerekli çap (S_yorulma ≥ {fmt(inp.safety_factor)} ve S_akma ≥ {fmt(inp.safety_factor)}): "
             f"{fmt(side.required * MM)} mm")
@@ -92,6 +122,7 @@ def print_fatigue_report(inp: ShaftInput, fres: FatigueResult, out: Callable[[st
         f"Rm = {fmt(m.tensile_strength * MPA, 1)} MPa, Re = {fmt(inp.yield_strength * MPA, 1)} MPa, "
         f"τ_em = {fmt(m.shear_allowable * MPA, 1)} MPa")
     out(f"Yüzey: {SURFACE_NAMES[fat.surface]}, hedef S = {fmt(inp.safety_factor)}")
+    out(f"Burulma: {torsion_name(fat.torque_ratio, 'özel oran')}; R = Tmin/Tmax = {_ratio(fat.torque_ratio)}")
     out("Kademeler: " + "; ".join(f"{num_mm(s.start)}…{num_mm(s.end)} mm Ø{num_mm(s.diameter)}" for s in fat.steps))
 
     _heading(out, "1. Ön çap (yalnız burulma)")
@@ -150,7 +181,7 @@ def print_fatigue_report(inp: ShaftInput, fres: FatigueResult, out: Callable[[st
     out("")
     label = "GENEL SONUÇ" if final else "2. AŞAMA SONUCU"
     out(f"{label}: {fres.overall_status}")
-    out(f"Not: {TORSION_NOTE}")
+    out(f"Not: {torsion_note(fat.torque_ratio)}")
 
 
 def print_summary_table(fres: FatigueResult, out: Callable[[str], None] = print) -> None:
@@ -167,9 +198,9 @@ def print_summary_table(fres: FatigueResult, out: Callable[[str], None] = print)
                 f"{'–':>7} {'–':>7} {'–':>7} {'–':>6} {fmt(fres.b1.value):>5} {'–':>12} {'–':>7} {'–':>10}  {sec.status}")
             continue
         st = g.stress
-        s_f = "yorulma yok" if g.moment == 0.0 else fmt_safety(st.safety_fatigue)
+        s_f = "yorulma yok" if st.no_fatigue else fmt_safety(st.safety_fatigue)
         out(f"{x:>8} {name:<14} {fmt(sec.diameter * MM, 1):>6} {fmt(sec.section.beta_k):>5} "
-            f"{fmt(st.sigma_bending * MPA):>7} {fmt(st.sigma_mean * MPA):>7} {fmt(st.smith * MPA):>7} "
+            f"{fmt(st.sigma_amplitude * MPA):>7} {fmt(st.sigma_mean * MPA):>7} {fmt(st.smith * MPA):>7} "
             f"{fmt(st.b0.value, 3):>6} {fmt(fres.b1.value):>5} {s_f:>12} {fmt_safety(st.safety_yield):>7} "
             f"{fmt(sec.required_diameter * MM):>10}  {sec.status}")
 
@@ -189,7 +220,7 @@ def section_rows(fres: FatigueResult) -> list[list[str]]:
             continue
         st = g.stress
         rows.append(head + [
-            fmt(st.sigma_bending * MPA), fmt(st.sigma_mean * MPA), fmt(st.smith * MPA), fmt(st.b0.value, 3),
-            "yorulma yok" if g.moment == 0 else fmt_safety(st.safety_fatigue), fmt_safety(st.safety_yield),
+            fmt(st.sigma_amplitude * MPA), fmt(st.sigma_mean * MPA), fmt(st.smith * MPA), fmt(st.b0.value, 3),
+            "yorulma yok" if st.no_fatigue else fmt_safety(st.safety_fatigue), fmt_safety(st.safety_yield),
             fmt(s.required_diameter * MM), s.status])
     return rows

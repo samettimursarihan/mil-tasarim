@@ -12,6 +12,7 @@ from shaft_sizing.fatigue import (
     STATUS_UNLOADED,
     analyze_fatigue,
     beta_from_alpha_eta,
+    evaluate_stress,
     fatigue_safety,
     pre_diameter,
     smith_limit,
@@ -19,7 +20,8 @@ from shaft_sizing.fatigue import (
 )
 from shaft_sizing.fatigue_report import print_fatigue_report
 from shaft_sizing.fatigue_tables import normalize_surface, size_factor, surface_factor
-from shaft_sizing.input_loader import load_input, parse_input
+from shaft_sizing.input_loader import InputError, load_input, parse_input
+from shaft_sizing.pipeline import Analysis
 
 REL = 1e-3  # %0,1
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
@@ -109,8 +111,8 @@ def test_constant_torsion_note_follows_the_result(stepped):
     inp, _, fres = stepped
     lines = report_text(inp, fres).splitlines()
     assert lines[-2:] == ["GENEL SONUÇ: UYGUN", (
-        "Not: Burulma sabit kabul edilir. Sık ters dönen ya da dur-kalk çalışan millerde gerçek emniyet "
-        "hesaplanandan düşüktür.")]
+        "Not: Burulma sabit kabul edildi. Mil sık ters dönüyor ya da dur-kalk çalışıyorsa burulma türünü "
+        "değiştirin; gerçek emniyet hesaplanandan düşük olur.")]
 
 
 @pytest.mark.parametrize("sigma_mean, expected", [(0, 240.0), (200, 185.31), (300, 110.0)])
@@ -284,3 +286,127 @@ def test_stage1_values_unchanged_by_fatigue_block():
     r2 = analyze_shaft(parse_input(data))
     assert r1.min_diameter == r2.min_diameter
     assert r1.max_moment == r2.max_moment
+
+
+# ------------------------------------------------------------------ değişken burulma
+
+SECTIONS = ("Kademe 1", "Feder yuvası", "Kademe 2", "Kademe 3", "Kademe 4", "Kaplin feder yuvası")
+S_YIELD = (59.374, 11.937, 13.486, 10.763, 7.4579, 7.4579)
+VARIABLE = {        # R → (S_yorulma, gerekli çap [mm])
+    1: ((27.107, 6.2950, 8.3933, 26.274, math.inf, math.inf), (10.220, 20.391, 18.579, 14.266, 14.187, 14.187)),
+    0: ((27.107, 5.8835, 7.5489, 9.2319, 6.7642, 6.3414), (10.220, 20.716, 19.053, 15.017, 14.718, 15.021)),
+    -1: ((27.107, 4.9709, 5.9905, 4.9136, 3.4601, 3.2438), (10.220, 21.822, 20.457, 18.298, 18.193, 18.604)),
+}
+
+
+def variable(ratio, power_kw=5):
+    data = yaml.safe_load((EXAMPLES / "tasarim_rijitlik.yaml").read_text(encoding="utf-8"))
+    data["fatigue"]["torque_ratio"], data["power_kw"] = ratio, power_kw
+    return run(data)
+
+
+def safeties(fres):
+    return {s.section.name: s.governing.stress.safety_fatigue for s in fres.sections}
+
+
+@pytest.mark.parametrize("ratio", VARIABLE)
+def test_variable_torsion_table(ratio):
+    _, _, fres = variable(ratio)
+    s_fatigue, diameters = VARIABLE[ratio]
+    assert tuple(safeties(fres)) == SECTIONS
+    assert tuple(safeties(fres).values()) == pytest.approx(s_fatigue, rel=REL)
+    assert [s.required_diameter * 1e3 for s in fres.sections] == pytest.approx(diameters, rel=REL)
+    assert [s.governing.stress.safety_yield for s in fres.sections] == pytest.approx(S_YIELD, rel=REL)
+    assert fres.overall_status == STATUS_OK
+
+
+def test_custom_ratio():
+    _, _, fres = variable(0.5)
+    s = safeties(fres)
+    assert (s["Feder yuvası"], s["Kademe 3"], s["Kaplin feder yuvası"]) == pytest.approx((6.1965, 15.715, 12.537), rel=REL)
+    assert [x.governing.stress.safety_yield for x in fres.sections] == pytest.approx(S_YIELD, rel=REL)
+
+
+@pytest.mark.parametrize("power, ratio, failed", [
+    (10, 1, {}), (10, 0, {}), (10, -1, {"Kademe 4": 1.7300, "Kaplin feder yuvası": 1.6219}),
+    (15, 1, {}), (15, 0, {"Feder yuvası": 1.9260}),
+])
+def test_variable_torsion_decides(power, ratio, failed):
+    _, _, fres = variable(ratio, power)
+    assert fres.overall_status == (STATUS_FAIL if failed else STATUS_OK)
+    found = {s.section.name: s.governing.stress.safety_fatigue for s in fres.sections if s.status == STATUS_FAIL}
+    assert found == pytest.approx(failed, rel=REL)
+    if (power, ratio) == (15, 1):
+        assert safeties(fres)["Feder yuvası"] == pytest.approx(2.0224, rel=REL)
+
+
+def test_pure_reversed_torsion_by_hand():
+    _, _, fres = variable(-1)
+    sec = fres.sections[-1]
+    st = sec.governing.stress
+    assert sec.governing.moment == 0 and st.sigma_mean == 0
+    assert st.sigma_amplitude / 1e6 == pytest.approx(39.555, rel=REL)
+    assert st.safety_fatigue == pytest.approx(240 * 0.94 * 0.91 / (1.6 * 39.555), rel=REL)
+
+
+def test_amplitude_and_mean_formulas():
+    """M = 50, T = 40 N·m, Ø20: σ_eg = 63,662, τ = 25,465 MPa. R = 0,5 → τ_bd = 19,099, τ_bg = 6,366 MPa."""
+    st = evaluate_stress(50, 40, 0.020, 1.5, 0.91, parse_input(stepped_data()).fatigue.material, 295e6, 0.5)
+    assert st.sigma_bending / 1e6 == pytest.approx(63.662, rel=REL)
+    assert st.sigma_mean / 1e6 == pytest.approx(math.sqrt(3) * 19.099, rel=REL)
+    assert st.sigma_amplitude / 1e6 == pytest.approx(math.sqrt(63.662**2 + 3 * 6.366**2), rel=REL)
+    assert st.safety_yield == pytest.approx(295 / math.sqrt(63.662**2 + 3 * 25.465**2), rel=REL)
+
+
+def test_variable_torsion_report():
+    inp, _, fres = variable(-1)
+    text = report_text(inp, fres)
+    coupling = text[text.index("■ Kaplin feder yuvası"):text.index("4. Özet")]
+    for line in ("τ = 16T/(πd³)", "τ_bd = τ·(1 + R)/2 = 22,84·(1 + (−1))/2 = 0,00 MPa",
+                 "τ_bg = τ·(1 − R)/2 = 22,84·(1 − (−1))/2 = 22,84 MPa",
+                 "σ_vg = √(σ_eg² + 3τ_bg²) = √(0,00² + 3·22,84²) = 39,56 MPa",
+                 "S_akma = Re/√(σ_eg² + 3τ²), tam torkla", "= 295,0/√(0,00² + 3·22,84²) = 7,458"):
+        assert line in coupling, line
+    assert "yorulma yok" not in text
+    assert text.endswith("Not: Burulma türü: ters dönen, −T ile +T arası. Eğilme ve burulma genliklerinin aynı anda "
+                         "etkidiği, çevrim sayısının sınırsız olduğu varsayılır.")
+    assert "Not: Burulma türü: özel oran, Tmin/Tmax = 0,5. Eğilme ve" in report_text(*variable(0.5)[::2])
+    constant = report_text(*variable(1)[::2])
+    assert "S_yorulma: σ_vg = 0 → yorulma yok" in constant and "R = Tmin/Tmax = 1\n" in constant
+
+
+def test_smith_warning_with_pure_variable_torsion():
+    """M = 0 olsa da burulma değişkense yorulma vardır; σ_ed' ≤ 0 uyarısı verilir."""
+    data = stepped_data()
+    data["fatigue"]["steps"][4]["diameter_mm"] = 8
+    data["fatigue"]["sections"].append({"name": "Kaplin", "x_mm": 260, "notch": "yok", "beta_k": 1})
+    warning = "Kaplin: Smith sınırı σ_ed' ≤ 0"
+    for ratio, warned in ((1, False), (0.5, True)):
+        data["fatigue"]["torque_ratio"] = ratio
+        _, _, fres = run(data)
+        sec = section_at(fres, 260)
+        assert sec.governing.moment == 0 and sec.governing.stress.smith < 0
+        assert any(w.startswith(warning) for w in fres.table_warnings) == warned
+        assert sec.governing.stress.safety_fatigue == (0 if warned else math.inf)
+
+
+def test_key_note_only_with_variable_torsion_and_key():
+    note = "Burulma değişken: federin emniyet değerlerini (p_mil, p_göbek, τ) değişken yüke göre girin."
+
+    def notes(name, ratio):
+        data = yaml.safe_load((EXAMPLES / f"{name}.yaml").read_text(encoding="utf-8"))
+        data["fatigue"]["torque_ratio"] = ratio
+        return [(n.kind, n.text) for n in Analysis(parse_input(data)).notices() if "federin" in n.text]
+    assert notes("tasarim", 0) == [("NOT", note)] == notes("tasarim", 0.99)
+    assert notes("tasarim", 1) == [] == notes("kademeli", 0)
+
+
+@pytest.mark.parametrize("value, message", [
+    (1.01, "arasında olmalı"), (-1.01, "arasında olmalı"), ("sabit", "bir sayı olmalı"), (True, "bir sayı olmalı"),
+    (None, "bir sayı olmalı"), (math.nan, "sonlu bir sayı"),
+])
+def test_invalid_torque_ratio(value, message):
+    data = stepped_data()
+    data["fatigue"]["torque_ratio"] = value
+    with pytest.raises(InputError, match=f"fatigue.torque_ratio.*{message}"):
+        parse_input(data)

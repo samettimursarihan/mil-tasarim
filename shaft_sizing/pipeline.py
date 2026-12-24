@@ -14,7 +14,7 @@ from .fatigue import FatigueResult, SectionResult, analyze_fatigue
 from .fatigue_plotting import plot_profile, plot_smith
 from .models import ShaftInput, ShaftResult
 from .plotting import plot_diagrams
-from .report import bearing_order_note
+from .report import bearing_order_note, key_torsion_note
 from .selection import SelectionResult, analyze_selection
 from .stiffness import StiffnessResult, analyze_stiffness, combine_overall, mark_not_computed
 from .stiffness_plotting import plot_deflection
@@ -71,11 +71,11 @@ class Analysis:
     def notices(self, model: ModelResult | None = None) -> list[Notice]:
         notices = collect_notices(self.fres, self.sres, self.cad, model.warnings if model is not None else (),
                                   self.stiff.notices if self.stiff is not None else ())
-        order = bearing_order_note(self.inp)
-        return notices if order is None else [Notice(KIND_NOTE, order), *notices]
+        notes = (bearing_order_note(self.inp), key_torsion_note(self.inp))
+        return [Notice(KIND_NOTE, n) for n in notes if n is not None] + notices
 
     def lowest_fatigue(self) -> SectionResult | None:
-        """S_yorulma değeri en küçük kesit; eğilme olan kesit yoksa None."""
+        """S_yorulma değeri en küçük kesit; değişken gerilmeli kesit yoksa None."""
         if self.fres is None:
             return None
         loaded = [s for s in self.fres.sections

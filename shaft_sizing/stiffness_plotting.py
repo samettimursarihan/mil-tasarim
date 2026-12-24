@@ -14,7 +14,7 @@ import numpy as np  # noqa: E402
 from .models import ShaftInput  # noqa: E402
 from .plotting import COLOR_Y, TEXT, TEXT_2, _style  # noqa: E402
 from .report import fmt  # noqa: E402
-from .stiffness import StiffnessResult, tr_int  # noqa: E402
+from .stiffness import StiffnessResult, element_curves, evaluate, tr_int  # noqa: E402
 
 MM, UM = 1e3, 1e6
 FILL = "#cce3fd"
@@ -31,21 +31,21 @@ def exaggeration(y_max: float, d_max: float) -> int:
     return int(max(k * base for k in (1, 2, 5) if k * base <= target))
 
 
-def _curve(r: StiffnessResult, per_element: int = 4) -> tuple[np.ndarray, np.ndarray]:
-    """Elemanların kübik şekil fonksiyonlarıyla sehim eğrisi."""
-    xs, ys = [r.beam.x[:1]], [r.y[:1]]
-    s = np.arange(1, per_element + 1) / per_element
+def shape_curves(r: StiffnessResult, per_element: int = 4) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Eleman içleri dahil x, y(x) ve θ(x) eğrileri."""
+    xs, ys, ts = [r.beam.x[:1]], [r.y[:1]], [r.slope[:1]]
+    u = np.arange(1, per_element + 1) / per_element
     for i, (a, b) in enumerate(zip(r.beam.x, r.beam.x[1:])):
-        h = b - a
-        xs.append(a + s * h)
-        ys.append((1 - 3 * s**2 + 2 * s**3) * r.y[i] + h * (s - 2 * s**2 + s**3) * r.slope[i]
-                  + (3 * s**2 - 2 * s**3) * r.y[i + 1] + h * (s**3 - s**2) * r.slope[i + 1])
-    return np.concatenate(xs), np.concatenate(ys)
+        curve_y, curve_t = element_curves(r.beam, r.y, r.slope, i)
+        xs.append(a + u * (b - a))
+        ys.append(evaluate(curve_y, u))
+        ts.append(evaluate(curve_t, u))
+    return np.concatenate(xs), np.concatenate(ys), np.concatenate(ts)
 
 
 def build_deflection_figure(inp: ShaftInput, r: StiffnessResult):
     steps = inp.fatigue.steps
-    x, y = _curve(r)
+    x, y, theta = shape_curves(r)
     d_max = max(s.diameter for s in steps)
     scale = exaggeration(abs(r.y_max.value), d_max)
     marks = [("Yatak A", inp.bearing_a_x), ("Dişli", inp.gear.x), ("Yatak B", inp.bearing_b_x),
@@ -103,7 +103,7 @@ def build_deflection_figure(inp: ShaftInput, r: StiffnessResult):
                               0 if side == "right" else (-13 if p.value > 0 else 13)),
                       textcoords="offset points", ha=side, va="center", fontsize=9, color=TEXT)
 
-    ax_t.plot(r.beam.x * MM, r.slope * 1e3, color=COLOR_Y, lw=2)
+    ax_t.plot(x * MM, theta * 1e3, color=COLOR_Y, lw=2)
     ax_t.set_ylabel("Eğim θ [10⁻³ rad]")
     ax_t.set_title("Eğim eğrisi", loc="left", fontsize=11)
     ax_t.set_xlabel("Mil ekseni x [mm]", color=TEXT)

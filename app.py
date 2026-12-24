@@ -24,10 +24,10 @@ from shaft_sizing.cad_report import print_cad_report
 from shaft_sizing.fatigue import STATUS_FAIL
 from shaft_sizing.fatigue_report import (
     SECTION_COLUMNS,
-    TORSION_NOTE,
     fmt_safety,
     print_fatigue_report,
     section_rows,
+    torsion_note,
 )
 from shaft_sizing.fatigue_tables import SURFACE_NAMES
 from shaft_sizing.input_loader import InputError, parse_input
@@ -147,8 +147,8 @@ class Form:
     def area(self, box, field: str, label: str) -> None:
         self.values[field] = box.text_area(label, value=self.base[field], height=150, **self._common(field))
 
-    def toggle(self, box, field: str, label: str) -> bool:
-        self.values[field] = box.toggle(label, value=self.base[field], **self._common(field))
+    def toggle(self, box, field: str, label: str, disabled: bool = False) -> bool:
+        self.values[field] = box.toggle(label, value=self.base[field], disabled=disabled, **self._common(field))
         return self.values[field]
 
     def select(self, box, field: str, label: str, options: list[str], disabled: bool = False) -> None:
@@ -208,6 +208,11 @@ def render_form() -> dict[str, Any]:
         f.number(a, "tensile_strength_mpa", "Çekme dayanımı Rm [MPa]", not on)
         f.number(b, "shear_allowable_mpa", "Ön çap için τ_em [MPa]", not on)
         f.select(st, "surface", "Yüzey kalitesi", list(SURFACE_NAMES.values()), not on)
+        f.select(st, "torsion", "Burulma türü", list(fd.TORSION_CHOICES), not on)
+        if f.values["torsion"] == fd.CUSTOM_TORSION:
+            f.number(st, "torque_ratio", "Tmin/Tmax (−1 ile 1 arası)", not on)
+        else:
+            f.values["torque_ratio"] = None
 
     with tabs[2]:
         st.caption("Ölçüler mm. Satır eklemek için tablonun altındaki boş satıra yazın; silmek için satırı seçip "
@@ -252,6 +257,8 @@ def render_form() -> dict[str, Any]:
         f.number(b, "g_gpa", "Kayma modülü G [GPa]", not on_s)
         f.number(a, "stiffness_density", "Yoğunluk [kg/m³]", not on_s or on_g)
         b.caption("Yuvarlatma ve pah açıksa oradaki yoğunluk kullanılır. İkisi de boşsa 7850 alınır.")
+        f.toggle(st, "shear_deformation", "Kayma etkisini hesaba kat", not on_s)
+        st.caption("Kapalıyken ders kitaplarındaki basit kiriş teorisi kullanılır.")
         st.caption("Sınırlar")
         a, b = st.columns(2)
         f.number(a, "deflection_ratio", "Sehim sınırı / yataklar arası uzaklık", not on_s)
@@ -427,7 +434,7 @@ def render_tabs(result: dict[str, Any], model) -> None:
         if a.fres is not None:
             st.markdown("**Kritik kesitler** (gerilmeler MPa, x ve çaplar mm)")
             st.dataframe(pd.DataFrame(section_rows(a.fres), columns=list(SECTION_COLUMNS)), hide_index=True)
-            st.caption(f"Not: {TORSION_NOTE}")
+            st.caption(f"Not: {torsion_note(a.inp.fatigue.torque_ratio)}")
 
     with charts:
         for caption, path in result["images"]:

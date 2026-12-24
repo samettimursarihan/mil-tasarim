@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from .cad_checks import CadCheckResult, num_mm
+from .assembly import num_mm
+from .cad_checks import CadCheckResult
 from .cad_model import ModelResult
 from .report import fmt
 

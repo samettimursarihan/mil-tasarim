@@ -75,7 +75,8 @@ def analyze(power_kw, speed_rpm, bearings, gear_x, pitch_diameter, coupling_x,
                           "beta_k": 1}],
         }
     if stiffness is not None:
-        data["stiffness"] = {"coupling_mass_kg": 0, **stiffness}
+        # Kaynaklar basit kiriş formülünü kullanır.
+        data["stiffness"] = {"coupling_mass_kg": 0, "shear_deformation": False, **stiffness}
     if life_hours is not None:
         data["bearings_design"] = {"life_hours": life_hours}
     return Analysis(parse_input(data)).run()

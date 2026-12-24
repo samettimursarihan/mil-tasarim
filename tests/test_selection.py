@@ -305,3 +305,27 @@ def test_next_standard_length():
     assert next_standard_length(0.02006) == pytest.approx(0.022)
     assert next_standard_length(0.022) == pytest.approx(0.022)
     assert next_standard_length(0.161) is None
+
+
+def test_16_mm_shaft_uses_56_mm_key():
+    """5×5 federde DIN 6885-1'e göre Lmax = 56 mm."""
+    spec = KeyInput("Feder", "gear", hub_width=0.070, form="B", p_shaft_allow=100e6, p_hub_allow=80e6, tau_allow=60e6)
+    k = select_key(spec, 0.050, 79.0, (ShaftStep(0.0, 0.100, 0.016),))
+    assert k.l_hub * 1e3 == pytest.approx(53.668, rel=REL)
+    assert k.length * 1e3 == pytest.approx(56) and k.status == "UYGUN"
+
+
+def test_messages_do_not_round_diameter_or_hub():
+    data = design_data()
+    data["fatigue"]["steps"][0]["diameter_mm"] = 36.5
+    with pytest.raises(DesignError, match="kademe çapı Ø36,5 mm için katalogda rulman yok"):
+        run(data)
+    data = design_data()
+    data["fatigue"]["steps"][1]["diameter_mm"] = 36.5
+    data["keys"][0]["hub_width_mm"] = 60
+    with pytest.raises(DesignError, match=r"göbek .* oturduğu kademeye \(15,0–120,0 mm, Ø36,5\) sığmıyor"):
+        run(data)
+    data = design_data()
+    data["keys"][0]["hub_width_mm"] = 21.5     # L = 22 mm
+    *_, sres = run(data)
+    assert key(sres, "gear").reasons == ("feder boyu L = 22 mm göbek genişliğinden (21,5 mm) kısa değil",)

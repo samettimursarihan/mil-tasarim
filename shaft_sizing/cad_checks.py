@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .assembly import GEOM_TOL, AxialSpan, DesignError, sorted_steps
+from .assembly import GEOM_TOL, AxialSpan, DesignError, num_mm, sorted_steps
 from .fatigue import FatigueResult, step_transitions
 from .models import CadInput, FilletInput, ShaftStep
 from .selection import SelectionResult
@@ -43,11 +43,6 @@ class FilletCheck:
 class CadCheckResult:
     fillets: tuple[FilletCheck, ...]
     notices: tuple[Notice, ...]
-
-
-def num_mm(value: float) -> str:
-    """m → mm; gereksiz sıfır yazmadan, virgüllü."""
-    return f"{value * 1e3:g}".replace(".", ",")
 
 
 def _transition(steps: tuple[ShaftStep, ...], x: float) -> tuple[float, float] | None:
