@@ -319,18 +319,18 @@ def _print_diameter(inp: ShaftInput, res: ShaftResult, out: Callable[[str], None
             out(f"  x = {xlabel:>8} mm: M = {fmt(m_res[i])} N·m, T = {fmt(dist.torque[i])} N·m, "
                 f"N = {fmt(dist.axial[i])} N → d = {fmt(d * MM)} mm")
         else:
-            out(f"  x = {xlabel:>8} mm: √(4·{fmt(m_res[i])}² + 3·{fmt(dist.torque[i])}²) = {fmt(eq[i])} N·m")
+            out(f"  x = {xlabel:>8} mm: √(4·{fmt(m_res[i])}² + 3·{fmt_signed(dist.torque[i])}²) = {fmt(eq[i])} N·m")
     normal = f", N = {fmt(c.axial)} N" if axial else ""
     out(f"Kritik kesit: x = {fmt(c.x * MM, 1)}{side_label(c.side)} mm, M = {fmt(c.moment)} N·m, "
         f"T = {fmt(c.torque)} N·m{normal}{case_note(c.ratio)}")
     if c.axial:
         out("d = [16·S/(π·Re) · √(4·(M + |N|·d/8)² + 3T²)]^(1/3), d iki tarafta da olduğu için yinelemeyle")
         out(f"  = [16·{fmt(inp.safety_factor)}/(π·{fmt(inp.yield_strength / 1e6, 1)}·10⁶) · "
-            f"√(4·({fmt(c.moment)} + {fmt(abs(c.axial))}·{fmt(res.min_diameter, 5)}/8)² + 3·{fmt(c.torque)}²)]^(1/3)")
+            f"√(4·({fmt(c.moment)} + {fmt(abs(c.axial))}·{fmt(res.min_diameter, 5)}/8)² + 3·{fmt_signed(c.torque)}²)]^(1/3)")
     else:
         out("d = [16·S/(π·Re) · √(4M² + 3T²)]^(1/3)")
         out(f"  = [16·{fmt(inp.safety_factor)}/(π·{fmt(inp.yield_strength / 1e6, 1)}·10⁶) · "
-            f"√(4·{fmt(c.moment)}² + 3·{fmt(c.torque)}²)]^(1/3)")
+            f"√(4·{fmt(c.moment)}² + 3·{fmt_signed(c.torque)}²)]^(1/3)")
     out(f"  = [{inp.safety_factor * 16 / (math.pi * inp.yield_strength):.4e} · {fmt(c.equivalent)}]^(1/3)".replace(".", ","))
     out(f"  = {fmt(res.min_diameter, 5)} m = {fmt(res.min_diameter * MM, 2)} mm")
     out("")

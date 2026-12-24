@@ -513,7 +513,8 @@ def render_tabs(result: dict[str, Any], model) -> None:
             st.markdown("**YETERSİZ gerekçeleri**\n" + "\n".join(f"- {plain(r)}" for r in reasons))
         if not a.inp.basic:
             st.markdown("**Kuvvetler** (tam torkta; artı yönler: yukarı, sağa, mil boyunca sağ uca)")
-            st.dataframe(pd.DataFrame(force_rows(a.inp, a.res), columns=list(FORCE_COLUMNS)), hide_index=True)
+            st.dataframe(pd.DataFrame(force_rows(a.inp, a.res), columns=list(FORCE_COLUMNS)), hide_index=True,
+                         column_config={FORCE_COLUMNS[0]: st.column_config.TextColumn(width="medium")})
         st.markdown("**1. aşama**")
         columns, row = stage1_table(a.inp, a.res)
         st.dataframe(pd.DataFrame([row], columns=list(columns)), hide_index=True)

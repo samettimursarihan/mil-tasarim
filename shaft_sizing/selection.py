@@ -166,12 +166,9 @@ def analyze_selection(inp: ShaftInput, res: ShaftResult, fres: FatigueResult) ->
     spans.sort(key=lambda s: s.start)
     collisions = tuple(find_collisions(spans))
 
-    # Kapsam: feder yerleri kritik kesit listesinde olmalı. Burulma değişkense eleman yerleri zaten
-    # denetlenmiştir; aynı konum ikinci kez yazılmaz.
+    # Kapsam: feder yerleri kritik kesit listesinde olmalı. 2. aşamada uyarısı yazılan konum ikinci kez yazılmaz.
     coverage = list(fres.coverage_warnings)
-    section_xs = [s.x for s in fat.sections]
-    if fat.torque_ratio != 1:
-        section_xs += fres.coverage_positions
+    section_xs = [*(s.x for s in fat.sections), *fres.coverage_positions]
     for k in keys:
         if not any(abs(k.x - xs) <= GEOM_TOL for xs in section_xs):
             coverage.append(f"{k.spec.name} yeri (x = {mm(k.x)} mm) kritik kesitler listesinde yok.")

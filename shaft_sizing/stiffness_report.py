@@ -131,20 +131,20 @@ def _print_bending(inp: ShaftInput, r: StiffnessResult, out: Callable[[str], Non
             if p.value != 0:
                 out(f"  {title} en büyük: {_um(p.value)}, {_where(r, p)}")
         for name, p in (("θ_A", case.slope_a), ("θ_B", case.slope_b)):
-            out(f"  {name} = {_resultant(case, 1, p, 1e4, 4)}·10⁻⁴ rad")
+            out(f"  {name} = {_resultant(case, 1, p, 1e4, 4, '·10⁻⁴')} rad")
         out(f"  |θ|max = {sci(abs(case.slope_max.value))} rad, {_where(r, case.slope_max)}")
     if len(r.cases) > 1:
         out("Kararlar bütün yük durumlarının en büyüğüyle verilir.")
 
 
-def _resultant(case: CaseBending, quantity: int, p: Peak, scale: float, digits: int) -> str:
-    """İki düzlemde '√((3,91)² + (31,07)²) = 31,32', tek düzlemde yalnız değer."""
-    value = fmt(p.value * scale, digits).replace("-", "−")
+def _resultant(case: CaseBending, quantity: int, p: Peak, scale: float, digits: int, power: str = "") -> str:
+    """İki düzlemde '√((3,91)² + (31,07)²) = 31,32', tek düzlemde yalnız değer. power: '·10⁻⁴' gibi çarpan."""
+    value = fmt(p.value * scale, digits).replace("-", "−") + power
     parts = case.components(quantity, p.x)
     if len(parts) == 1:
         return value
     terms = " + ".join(f"({fmt(v * scale, digits)})²" for v in parts).replace("-", "−")
-    return f"√({terms}) = {value}"
+    return f"√({terms}){power} = {value}"
 
 
 def _widths(columns: tuple[str, ...], rows: list[list[str]], widths: tuple[int, ...]) -> tuple[int, ...]:

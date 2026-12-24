@@ -8,6 +8,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.transforms import ScaledTranslation  # noqa: E402
 
 from .elements import element_names  # noqa: E402
 from .models import ShaftInput, ShaftResult  # noqa: E402
@@ -52,6 +53,42 @@ def position_marks(inp: ShaftInput) -> list[tuple[str, float]]:
         if all(abs(load.x - x) > 1e-9 for _, x in marks):
             marks.append((load.name if len(load.name) <= 16 else load.name[:15] + "…", load.x))
     return marks
+
+
+def label_rows(boxes: list, gap: float = 3.0) -> list[int]:
+    """Yazıların satırları (0: eksene en yakın): verilen sırayla, öncekilerle yatayda kesişmeyen ilk satır."""
+    rows, taken = [], []
+    for box in boxes:
+        row = next((r for r, others in enumerate(taken)
+                    if all(box.x0 >= o.x1 + gap or box.x1 <= o.x0 - gap for o in others)), len(taken))
+        if row == len(taken):
+            taken.append([])
+        taken[row].append(box)
+        rows.append(row)
+    return rows
+
+
+def write_marks(ax, marks: list[tuple[str, float]]):
+    """Konum adlarını eksenin üstüne yazar; marks: (ad, x [mm])."""
+    top = ax.secondary_xaxis("top")
+    top.set_xticks([x for _, x in marks], [name for name, _ in marks])
+    top.tick_params(colors=TEXT_2, labelsize=9, length=0)
+    top.spines["top"].set_visible(False)
+    return top
+
+
+def separate_marks(fig, top) -> float:
+    """Üst üste binen konum adlarını üst satırlara alır; adların kapladığı fazladan yüksekliği [punto] döndürür."""
+    fig.canvas.draw()                # yerler ancak çizimden sonra bellidir
+    ticks = top.xaxis.get_major_ticks()
+    boxes = [tick.label2.get_window_extent() for tick in ticks]
+    rows = label_rows(boxes)
+    if not any(rows):
+        return 0.0
+    line = max(b.height for b in boxes) * 72 / fig.dpi + 1.5
+    for tick, row in zip(ticks, rows):
+        tick.set_pad(tick.get_pad() + row * line)
+    return max(rows) * line
 
 
 def ratio_label(ratio: float) -> str:
@@ -115,10 +152,7 @@ def build_diagram_figure(inp: ShaftInput, res: ShaftResult):
         for xm_, _ in marks:
             ax.axvline(xm_, color=TEXT_2, lw=0.8, ls=":", zorder=0)
         ax.axvline(c.x * MM, color=TEXT, lw=1.0, ls="--", zorder=1)
-    top = ax_v.secondary_xaxis("top")
-    top.set_xticks([m[0] for m in marks], [m[1] for m in marks])
-    top.tick_params(colors=TEXT_2, labelsize=9, length=0)
-    top.spines["top"].set_visible(False)
+    top = write_marks(ax_v, [(name, x) for x, name in marks])
     ax_v.set_title("Kesme kuvveti diyagramı", loc="left", fontsize=11, pad=22)
     side = {-1: "⁻", 1: "⁺"}.get(c.side, "")
     ax_t.annotate(f"Kritik kesit x = {c.x * MM:.1f}{side} mm".replace(".", ","),
@@ -135,4 +169,9 @@ def build_diagram_figure(inp: ShaftInput, res: ShaftResult):
     full = "" if inp.basic or len(res.cases) == 1 else "  ·  düz çizgiler tam tork (r = 1)"
     fig.suptitle(f"Mil diyagramları  ·  d_min = {res.min_diameter * MM:.2f} mm{full}".replace(".", ","),
                  color=TEXT, fontsize=12, x=0.01, ha="left")
+    if raised := separate_marks(fig, top):       # başlık ve açıklama, adların üstünde kalır
+        ax_v.set_title("Kesme kuvveti diyagramı", loc="left", fontsize=11, pad=22 + raised)
+        if not inp.basic:
+            shift = ScaledTranslation(0, raised / 72, fig.dpi_scale_trans)
+            ax_v.get_legend().set_bbox_to_anchor((1, 1.07), transform=ax_v.transAxes + shift)
     return fig

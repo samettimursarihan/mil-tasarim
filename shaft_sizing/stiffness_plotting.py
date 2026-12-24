@@ -13,7 +13,17 @@ import numpy as np  # noqa: E402
 
 from .elements import angle_text  # noqa: E402
 from .models import ShaftInput, ShaftResult  # noqa: E402
-from .plotting import COLOR_RES, COLOR_Y, COLOR_Z, TEXT, TEXT_2, _style, position_marks  # noqa: E402
+from .plotting import (  # noqa: E402
+    COLOR_RES,
+    COLOR_Y,
+    COLOR_Z,
+    TEXT,
+    TEXT_2,
+    _style,
+    position_marks,
+    separate_marks,
+    write_marks,
+)
 from .report import case_note, fmt  # noqa: E402
 from .stiffness import CaseBending, StiffnessResult, element_curves, evaluate, tr_int  # noqa: E402
 
@@ -54,6 +64,46 @@ def shape_direction(r: StiffnessResult) -> tuple[float, float] | None:
     dy, dz = case.deflection_at(r.y_max.x)
     size = math.hypot(dy, dz)
     return (dy / size, dz / size) if size else (1.0, 0.0)
+
+
+def _separate_forces(fig, ax, labels: list, tails: list[tuple[float, float]], gap: float = 2.0) -> None:
+    """Birbirine ya da komşu oka binen kuvvet yazılarını milden uzağa, okların arkasındaki satırlara kaydırır.
+
+    labels[i], tails[i] okunun yazısıdır; tails: okun arka ucu (x, y), veri biriminde. Eksene sığmazsa sınır genişler.
+    """
+    for _ in range(12):
+        fig.canvas.draw()
+        frame, unit = ax.get_window_extent(), 72 / fig.dpi
+        ends = [ax.transData.transform(t) for t in tails]
+        zero = ax.transData.transform((0, 0))[1]
+        overflow = 0.0
+        for up in (True, False):                 # milin üstündeki ve altındaki oklar ayrı
+            group = sorted((i for i, e in enumerate(ends) if (e[1] > zero) == up), key=lambda i: ends[i][0])
+            placed: list = []                    # (x0, x1, milden uzak kenar)
+            for i in group:
+                box = labels[i].get_window_extent()
+                x0, x1 = box.x0, box.x1
+                far = max([other[2] for other in placed if x0 < other[1] + gap and x1 > other[0] - gap], default=None)
+                crossed = any(x0 - 4 < ends[j][0] < x1 + 4 for j in group if j != i)
+                row = 0.0                        # okun arka ucundan yazının ortasına, milden uzağa [piksel]
+                if far is not None or crossed:
+                    base = max([abs(ends[j][1] - zero) for j in group], default=0.0)
+                    row = max(base, far or 0.0) + gap + box.height / 2
+                    sign = 1 if up else -1
+                    anchor = ax.transData.transform(labels[i].xy)[1]
+                    labels[i].xyann = (labels[i].xyann[0], (zero + sign * row - anchor) * unit)
+                    far_edge = row + box.height / 2
+                    limit = frame.y1 - zero if up else zero - frame.y0
+                    overflow = max(overflow, far_edge + gap - limit)
+                    placed.append((x0, x1, far_edge))
+                else:
+                    centre = abs((box.y0 + box.y1) / 2 - zero)
+                    placed.append((x0, x1, centre + box.height / 2))
+        if overflow <= 0:
+            return
+        low, high = ax.get_ylim()
+        extra = overflow / frame.height * (high - low) * 1.05
+        ax.set_ylim(low - extra, high + extra)
 
 
 def build_deflection_figure(inp: ShaftInput, r: StiffnessResult, res: ShaftResult | None = None):
@@ -99,12 +149,14 @@ def build_deflection_figure(inp: ShaftInput, r: StiffnessResult, res: ShaftResul
             at_x[f.x * MM] = at_x.get(f.x * MM, 0.0) + f.fy * direction[0] + f.fz * direction[1]
         largest = max(map(abs, at_x.values()), default=0.0)
         arrows = [(xf, v) for xf, v in at_x.items() if abs(v) > 1e-6 * largest]
+    labels, tails = [], []
     for xf, value in arrows:         # ok, etkidiği taraftan mile doğru
         side = -1 if value > 0 else 1
         ax_s.annotate("", (xf, side * (reach + 1)), xytext=(xf, side * (reach + 17)),
                       arrowprops={"arrowstyle": "-|>", "color": TEXT, "lw": 1.5}, zorder=5)
-        ax_s.annotate(f"F = {fmt(abs(value), 0)} N", (xf, side * (reach + 12)), xytext=(8, 0),
-                      textcoords="offset points", va="center", fontsize=9, color=TEXT)
+        labels.append(ax_s.annotate(f"F = {fmt(abs(value), 0)} N", (xf, side * (reach + 12)), xytext=(8, 0),
+                                    textcoords="offset points", va="center", fontsize=9, color=TEXT))
+        tails.append((xf, side * (reach + 17)))
     low, high = min((y * scale).min() * MM - reach - 4, -reach - 20), max((y * scale).max() * MM, 0) + reach + 8
     if any(value < 0 for _, value in arrows):
         high = max(high, reach + 20)
@@ -115,12 +167,9 @@ def build_deflection_figure(inp: ShaftInput, r: StiffnessResult, res: ShaftResul
     ax_s.set_ylabel("Yarıçap yönü [mm]")
     view = "kesikli: yüksüz mil" if inp.basic else \
         f"{angle_text(*direction)} yönündeki izdüşüm{case_note(case.ratio)}; kesikli: yüksüz mil"
-    ax_s.set_title(f"Şekil değişimi: sehim {scale} kat abartılı ({view})", loc="left",
-                   fontsize=11, pad=22)
-    top = ax_s.secondary_xaxis("top")
-    top.set_xticks([m[1] * MM for m in marks], [m[0] for m in marks])
-    top.tick_params(colors=TEXT_2, labelsize=9, length=0)
-    top.spines["top"].set_visible(False)
+    title = f"Şekil değişimi: sehim {scale} kat abartılı ({view})"
+    ax_s.set_title(title, loc="left", fontsize=11, pad=22)
+    top = write_marks(ax_s, [(name, xm * MM) for name, xm in marks])
 
     peak_color = COLOR_Y
     if two:
@@ -161,6 +210,10 @@ def build_deflection_figure(inp: ShaftInput, r: StiffnessResult, res: ShaftResul
     ax_t.margins(y=0.2)
     fig.suptitle(f"Rijitlik  ·  en büyük sehim {fmt(abs(r.y_max.value) * UM)} µm  ·  "
                  f"n_kr = {tr_int(r.critical[0].speed)} d/dk", color=TEXT, fontsize=12, x=0.01, ha="left")
+    if raised := separate_marks(fig, top):
+        ax_s.set_title(title, loc="left", fontsize=11, pad=22 + raised)
+    if len(labels) > 1:
+        _separate_forces(fig, ax_s, labels, tails)
     return fig, scale
 
 

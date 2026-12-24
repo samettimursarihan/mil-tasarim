@@ -322,7 +322,7 @@ def section_loads(inp: ShaftInput, res: ShaftResult, x: float) -> list[tuple[int
 
 
 def coverage_checks(inp: ShaftInput, res: ShaftResult) -> list[tuple[float, str]]:
-    """Kritik kesit listesinde olması gereken ama olmayan konumlar ve uyarı metinleri."""
+    """Kritik kesit listesinde olması gereken ama olmayan konumlar ve uyarı metinleri; her konum bir kez."""
     assert inp.fatigue is not None
     xs = [s.x for s in inp.fatigue.sections]
 
@@ -333,18 +333,19 @@ def coverage_checks(inp: ShaftInput, res: ShaftResult) -> list[tuple[float, str]
         return f"{v * 1e3:.1f}".replace(".", ",")
 
     side = {-1: "⁻", 1: "⁺"}.get(res.critical.side, "")
-    checks = [
-        (res.critical.x, f"1. aşamada bulunan kritik kesit (x = {mm(res.critical.x)}{side} mm)"),
-    ]
-    if res.max_moment:               # yalnız tork ya da eksenel kuvvet varsa M_max kesiti yoktur
+    has_moment = bool(res.max_moment)    # yalnız tork ya da eksenel kuvvet varsa M_max kesiti yoktur
+    same = has_moment and abs(res.max_moment_x - res.critical.x) <= POSITION_TOL
+    checks = [(res.critical.x, f"1. aşamada bulunan kritik kesit{' ve M_max kesiti' if same else ''} "
+                               f"(x = {mm(res.critical.x)}{side} mm)")]
+    if has_moment and not same:
         checks.append((res.max_moment_x, f"M_max kesiti (x = {mm(res.max_moment_x)} mm)"))
     for x, d1, d2 in step_transitions(inp.fatigue.steps):
         checks.append((x, f"Kademe geçişi (x = {mm(x)} mm, Ø{d1 * 1e3:g} → Ø{d2 * 1e3:g} mm)"))
     if inp.fatigue.torque_ratio != 1.0:     # değişken burulmada moment olmayan kesit de yorulur
         for name, element in zip(element_names(inp), inp.elements):
             checks.append((element.x, f"{name} yeri (x = {mm(element.x)} mm, burulma değişken)"))
-        checks = [c for i, c in enumerate(checks)       # aynı konum için tek uyarı
-                  if not any(abs(c[0] - known) <= POSITION_TOL for known, _ in checks[:i])]
+    checks = [c for i, c in enumerate(checks)           # aynı konum için tek uyarı
+              if not any(abs(c[0] - known) <= POSITION_TOL for known, _ in checks[:i])]
     return [(x, f"{text} kritik kesitler listesinde yok.") for x, text in checks if not covered(x)]
 
 

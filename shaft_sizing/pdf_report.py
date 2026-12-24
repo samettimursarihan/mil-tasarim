@@ -82,6 +82,8 @@ MARGIN = 20 * mm
 WIDTH = A4[0] - 2 * MARGIN
 CALC_SIZE = 7.8
 CALC_COLUMNS = int(WIDTH / (0.6021 * CALC_SIZE))   # eş aralıklı satıra sığan karakter
+SECTION_ROOM = 60 * mm       # sayfada bundan az yer kaldıysa bölüm yeni sayfada başlar
+MIN_CALC_LINES = 4           # başlıkla aynı sayfada kalan en az hesap satırı
 
 INK, MUTED, RULE = colors.HexColor("#191919"), colors.HexColor("#666666"), colors.HexColor("#cfcfcf")
 HEAD_BG = colors.HexColor("#e8f1fc")
@@ -233,7 +235,7 @@ def _style(name: str, size: float, font: str = FONT, **kw) -> ParagraphStyle:
 BODY = _style("body", 9, spaceAfter=3)
 SMALL = _style("small", 8, textColor=MUTED)
 BULLET = _style("bullet", 9, leftIndent=12, bulletIndent=2, spaceAfter=3)
-H1 = _style("h1", 15, BOLD, spaceAfter=8, keepWithNext=1)
+H1 = _style("h1", 15, BOLD, spaceBefore=8 * mm, spaceAfter=8, keepWithNext=1)
 H2 = _style("h2", 11.5, BOLD, spaceBefore=10, spaceAfter=5, keepWithNext=1)
 H3 = _style("h3", 9.5, BOLD, spaceBefore=7, spaceAfter=3, keepWithNext=1)
 CELL = _style("cell", 7.5, leading=9.5)
@@ -290,7 +292,25 @@ def _table(header: list[str], rows: list[list[str]], widths: list[float], markup
         ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3),
         ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
     ]))
+    table.spaceAfter = 6         # altındaki yazı tabloya yapışmasın
     return table
+
+
+def _with_headings(headings: list[Paragraph], room: float, body) -> list:
+    """Başlıklar ve gövde. Sayfada başlıklarla gövdenin ilk `room` puntosuna yer yoksa hepsi yeni sayfada başlar.
+
+    keepWithNext gövdeyi bütün halinde taşır ve yarı boş sayfa bırakır; burada gövde bölünebilir.
+    """
+    for h in headings:
+        h.keepWithNext = 0
+        room += h.wrap(WIDTH, A4[1])[1] + h.getSpaceBefore() + h.getSpaceAfter()
+    return [CondPageBreak(room), *headings, body]
+
+
+def _headed_table(headings: list[Paragraph], table: Table) -> list:
+    """Başlıklar tablonun ilk iki satırından ayrılmaz; uzun tablo sonraki sayfada başlık satırıyla sürer."""
+    table.wrap(WIDTH, A4[1])
+    return _with_headings(headings, sum(table._rowHeights[:3]), table)
 
 
 def _status_or_dash(status: str) -> str:
@@ -299,6 +319,11 @@ def _status_or_dash(status: str) -> str:
 
 def _bullets(items) -> list:
     return [Paragraph(escape(t), BULLET, bulletText="•") for t in items]
+
+
+def _section(title: str) -> list:
+    """Bölüm başlığı: yer varsa önceki bölümün altında, yoksa yeni sayfada."""
+    return [CondPageBreak(SECTION_ROOM), Paragraph(title, H1)]
 
 
 def _cover(d: ReportData) -> list:
@@ -381,26 +406,26 @@ def _inputs(d: ReportData) -> list:
                  ["Sehim / eğim sınırı", f"{tr_g(st.deflection_ratio)}·l / {tr_g(st.slope_limit)} rad"],
                  ["Yasak n/n_kr bölgesi", f"{tr_g(st.critical_low)}–{tr_g(st.critical_high)}"],
                  ["Önerilen burulma sınırı", f"{tr_g(st.twist_limit)} rad/m"]]
-    flow: list = [Paragraph("A. Girdiler", H1), _table(["Büyüklük", "Değer"], rows, [1, 2])]
+    flow = _headed_table(_section("A. Girdiler")[1:], _table(["Büyüklük", "Değer"], rows, [1, 2]))
     if fat is not None:
-        flow += [Paragraph("Kademeler", H2), _table(
+        flow += _headed_table([Paragraph("Kademeler", H2)], _table(
             ["Başlangıç [mm]", "Bitiş [mm]", "Çap [mm]"],
-            [[num_mm(s.start), num_mm(s.end), num_mm(s.diameter)] for s in fat.steps], [1, 1, 1])]
-        flow += [Paragraph("Kritik kesitler", H2), _table(
+            [[num_mm(s.start), num_mm(s.end), num_mm(s.diameter)] for s in fat.steps], [1, 1, 1]))
+        flow += _headed_table([Paragraph("Kritik kesitler", H2)], _table(
             ["Kesit", "x [mm]", "Çentik", "βk", "αk", "ηk"],
             [[s.name, num_mm(s.x), s.notch, fmt(s.beta_k),
               "–" if s.alpha_k is None else fmt(s.alpha_k), "–" if s.eta_k is None else fmt(s.eta_k)]
-             for s in fat.sections], [3, 1, 3, 1, 1, 1])]
+             for s in fat.sections], [3, 1, 3, 1, 1, 1]))
     if inp.keys:
-        flow += [Paragraph("Federler", H2), _table(
+        flow += _headed_table([Paragraph("Federler", H2)], _table(
             ["Feder", "Yer", "Göbek [mm]", "Form", "p_mil [MPa]", "p_göbek [MPa]", "τ [MPa]"],
             [[k.name, element_names(inp)[k.element_index], num_mm(k.hub_width), k.form, fmt(k.p_shaft_allow * MPA, 0),
               fmt(k.p_hub_allow * MPA, 0), fmt(k.tau_allow * MPA, 0)] for k in inp.keys],
-            [3, 1.5, 1.5, 1, 1.7, 1.9, 1.3])]
+            [3, 1.5, 1.5, 1, 1.7, 1.9, 1.3]))
     if inp.cad is not None and inp.cad.fillets:
-        flow += [Paragraph("Yuvarlatmalar", H2), _table(
-            ["x [mm]", "r [mm]"], [[num_mm(f.x), num_mm(f.radius)] for f in inp.cad.fillets], [1, 1])]
-    return flow + [PageBreak()]
+        flow += _headed_table([Paragraph("Yuvarlatmalar", H2)], _table(
+            ["x [mm]", "r [mm]"], [[num_mm(f.x), num_mm(f.radius)] for f in inp.cad.fillets], [1, 1]))
+    return flow
 
 
 def _wrap(line: str) -> list[str]:
@@ -411,20 +436,58 @@ def _wrap(line: str) -> list[str]:
                          break_on_hyphens=False)
 
 
-def _calc_flow(lines: list[str]) -> list:
-    """Terminal raporu satırlarını başlık ve eş aralıklı bloklara dönüştürür."""
+class _CalcBlock(Preformatted):
+    """Eş aralıklı hesap satırları; sayfaya yalnız bir büyüklüğün ilk satırında bölünür."""
+
+    def __init__(self, lines: list[tuple[str, bool]]):
+        """lines: (satır, sayfa bu satırla başlayabilir mi?)."""
+        super().__init__("\n".join(text for text, _ in lines), CALC)
+        self.marked = lines
+
+    @classmethod
+    def from_report(cls, block: list[str]) -> _CalcBlock:
+        """'=' ya da '≤' ile başlayan ve alt satıra taşan satırlar üsttekinden, liste ilk öğesinden ayrılmaz."""
+        marked = []
+        above = ""
+        for line in block:
+            text = line.strip()
+            free = bool(text) and text[0] not in "=≤" and not above.endswith(":")
+            marked += [(part, free and i == 0) for i, part in enumerate(_wrap(line))]
+            above = text
+        return cls(marked)
+
+    def first_lines(self) -> int:
+        """Başlığın altında kalacak satır sayısı: en az MIN_CALC_LINES, bölünebilen ilk yere kadar."""
+        return next((i for i, (_, free) in enumerate(self.marked) if i >= MIN_CALC_LINES and free), len(self.marked))
+
+    def split(self, availWidth, availHeight):
+        fits = int(availHeight / CALC.leading + 1e-6)
+        cut = next((i for i in range(min(fits, len(self.marked) - 1), 0, -1) if self.marked[i][1]), 0)
+        if not cut:
+            if fits < 1 or not getattr(getattr(self, "_frame", None), "_atTop", False):
+                return []        # sonraki sayfaya geçer
+            cut = fits           # bir sayfadan uzun ve bölünecek yeri yok
+        head, tail = self.marked[:cut], self.marked[cut:]
+        while len(head) > 1 and not head[-1][0].strip():
+            head.pop()
+        return [_CalcBlock(head), _CalcBlock(tail)]
+
+
+def _calc_flow(lines: list[str], headings: list[Paragraph]) -> list:
+    """Terminal raporu satırlarını başlık ve eş aralıklı bloklara dönüştürür.
+
+    headings: ilk bloğun üstüne yazılacak başlıklar; içeriğiyle aynı sayfada kalır.
+    """
     flow: list = []
-    headings: list = []      # içeriğiyle aynı sayfada kalması gereken başlıklar
+    headings = list(headings)
     block: list[str] = []
 
     def flush() -> None:
         while block and not block[-1].strip():
             block.pop()
         if block:
-            wrapped = [w for ln in block for w in _wrap(ln)]
-            flow.append(CondPageBreak(len(headings) * 28 + min(len(wrapped), 14) * CALC.leading))
-            flow.extend(headings)
-            flow.append(Preformatted("\n".join(wrapped), CALC))
+            body = _CalcBlock.from_report(block)
+            flow.extend(_with_headings(headings, body.first_lines() * CALC.leading, body))
             headings.clear()
         block.clear()
 
@@ -448,7 +511,7 @@ def _calc_flow(lines: list[str]) -> list:
 
 
 def _calculations(d: ReportData) -> list:
-    flow: list = [Paragraph("B. Hesaplar", H1)]
+    flow: list = []
     stages = [lambda out: print_report(d.inp, d.res, out)]
     if d.fres is not None:
         stages.append(lambda out: print_fatigue_report(d.inp, d.fres, out, details_only=True))
@@ -461,12 +524,12 @@ def _calculations(d: ReportData) -> list:
     for stage in stages:
         lines: list[str] = []
         stage(lines.append)
-        flow += _calc_flow(lines)
-    return flow + [PageBreak()]
+        flow += _calc_flow(lines, _section("B. Hesaplar")[1:] if not flow else [])
+    return [CondPageBreak(SECTION_ROOM), *flow]
 
 
 def _summary(d: ReportData) -> list:
-    flow: list = [Paragraph("C. Özet", H1)]
+    flow: list = _section("C. Özet")
     if d.overall is None:
         flow.append(Paragraph("Uygunluk kontrolü yapılmadı (yalnızca 1. aşama).", BODY))
     else:
@@ -481,33 +544,34 @@ def _summary(d: ReportData) -> list:
         flow.append(Paragraph("Uyarı yok.", BODY))
 
     if not d.inp.basic:
-        flow += [Paragraph("Kuvvetler (tam torkta; artı yönler: yukarı, sağa, mil boyunca sağ uca)", H2),
-                 _table(list(FORCE_COLUMNS), force_rows(d.inp, d.res), [2, 1, 1, 1, 1, 1, 1.1, 1.1, 1.2])]
+        flow += _headed_table(
+            [Paragraph("Kuvvetler (tam torkta; artı yönler: yukarı, sağa, mil boyunca sağ uca)", H2)],
+            _table(list(FORCE_COLUMNS), force_rows(d.inp, d.res), [2, 1, 1, 1, 1, 1, 1.1, 1.1, 1.2]))
     columns, row = stage1_table(d.inp, d.res)
-    flow += [Paragraph("1. aşama", H2), _table(list(columns), [row], [1] * len(columns))]
+    flow += _headed_table([Paragraph("1. aşama", H2)], _table(list(columns), [row], [1] * len(columns)))
 
     if d.fres is not None:
         rows = [r[:-1] + [_status(r[-1])] for r in section_rows(d.fres)]
-        flow += [Paragraph("Kritik kesitler (gerilmeler MPa, çaplar mm)", H2), _table(
+        flow += [*_headed_table([Paragraph("Kritik kesitler (gerilmeler MPa, çaplar mm)", H2)], _table(
             list(SECTION_COLUMNS),
-            rows, [1.35, 2.3, .8, .95, 1.15, 1.15, 1.3, 1.1, 1.8, 1.35, 1.15, 1.9], markup=(11,)),
+            rows, [1.35, 2.3, .8, .95, 1.15, 1.15, 1.3, 1.1, 1.8, 1.35, 1.15, 1.9], markup=(11,))),
             *([Paragraph(escape(note), BODY)] if (note := governing_note(d.fres)) is not None else []),
             Paragraph(f"b1 = {fmt(d.fres.b1.value, 3)}; ön çap = {fmt(d.fres.pre_diameter * MM)} mm", SMALL),
             Paragraph(f"<b>Not:</b> {escape(torsion_note(d.inp.fatigue.torque_ratio))}", BODY)]
     if d.stiff is not None:
         positive = "sehim ve eğim: iki düzlemin bileşkesi" if d.stiff.two_planes else "sehimde artı: yük yönü"
-        flow += [Paragraph(f"Rijitlik ({positive})", H2), _table(
+        flow += [*_headed_table([Paragraph(f"Rijitlik ({positive})", H2)], _table(
             list(STIFFNESS_COLUMNS), [r[:-1] + [_status_or_dash(r[-1])] for r in stiffness_rows(d.stiff)],
-            [3, 1.9, 2.4, 1.4, 1.3], markup=(4,)),
+            [3, 1.9, 2.4, 1.4, 1.3], markup=(4,))),
             Paragraph(f"Burulma sınırını sağlayan düz mil çapı: {fmt(d.stiff.twist_diameter * MM)} mm", SMALL),
-            Paragraph(f"Kritik devirler (n = {fmt(d.stiff.speed, 1)} d/dk)", H2), _table(
-            list(CRITICAL_COLUMNS), [r[:-1] + [_status(r[-1])] for r in critical_rows(d.stiff)],
-            [1, 1.2, 1, 1.2, 1.2], markup=(4,))]
+            *_headed_table([Paragraph(f"Kritik devirler (n = {fmt(d.stiff.speed, 1)} d/dk)", H2)], _table(
+                list(CRITICAL_COLUMNS), [r[:-1] + [_status(r[-1])] for r in critical_rows(d.stiff)],
+                [1, 1.2, 1, 1.2, 1.2], markup=(4,)))]
     if d.model is not None:
-        flow += [Paragraph("Mil modeli", H2), _table(
+        flow += _headed_table([Paragraph("Mil modeli", H2)], _table(
             ["Hacim [mm³]", "Yoğunluk [kg/m³]", "Kütle [kg]", "STEP dosyası"],
             [[fmt(d.model.volume * 1e9, 1), fmt(d.model.density, 0), fmt(d.model.mass, 4), d.model.path.name]],
-            [1, 1, 1, 2])]
+            [1, 1, 1, 2]))
     elif d.inp.cad is not None:
         flow.append(Paragraph("Mil hacmi ve kütlesi hesaplanmadı (STEP modeli üretilmedi).", SMALL))
     return flow
@@ -519,20 +583,20 @@ def _parts(d: ReportData) -> list:
     rows = [r[:-1] + [_status(r[-1])] for r in part_rows(d.sres)]
     if not rows:
         return []
-    return [KeepTogether([Paragraph("D. Parça listesi", _style("h1b", 15, BOLD, spaceBefore=16, spaceAfter=8)),
-                          _table(list(PART_COLUMNS), rows,
-                                 [1.2, 1.2, 1.4, 4.2, 1.2, 1.5], markup=(5,))])]
+    table = _table(list(PART_COLUMNS), rows, [1.2, 1.2, 1.4, 4.2, 1.2, 1.5], markup=(5,))
+    return [CondPageBreak(SECTION_ROOM), *_headed_table(_section("D. Parça listesi")[1:], table)]
 
 
 def _figures(d: ReportData) -> list:
     if not d.images:
         return []
-    flow: list = [PageBreak(), Paragraph("E. Grafikler", H1)]
+    flow: list = []
     max_h = A4[1] - 2 * MARGIN - 35 * mm
     for i, (caption, path) in enumerate(d.images, start=1):
         w, h = ImageReader(str(path)).getSize()
         scale = min(WIDTH / w, max_h / h)
-        flow.append(KeepTogether([Image(str(path), w * scale, h * scale),
+        heading = [Paragraph("E. Grafikler", H1)] if i == 1 else []          # ilk şekliyle aynı sayfada
+        flow.append(KeepTogether([*heading, Image(str(path), w * scale, h * scale),
                                   Paragraph(f"Şekil {i}. {escape(caption)}", CAPTION)]))
     return flow
 
@@ -560,8 +624,7 @@ def _assumptions_and_sources(d: ReportData) -> list:
     if d.stiff is not None:
         items += (SHEAR_MODEL if d.inp.stiffness.shear_deformation else SIMPLE_MODEL, *_stage5_assumptions(d))
     cad = d.inp.cad
-    flow: list = [PageBreak(), Paragraph("F. Varsayımlar", H1), Paragraph("Yöntem varsayımları", H2),
-                  *_bullets(items)]
+    flow: list = [*_section("F. Varsayımlar"), Paragraph("Yöntem varsayımları", H2), *_bullets(items)]
     if cad is not None and cad.assumptions:
         flow += [Paragraph("Kullanıcı kabulleri", H2), *_bullets(cad.assumptions)]
     sources = cad.sources if cad is not None and cad.sources else DEFAULT_SOURCES
@@ -569,7 +632,7 @@ def _assumptions_and_sources(d: ReportData) -> list:
         sources = (*sources, AXIAL_SOURCE)
     if _has_roller(d):
         sources = (*sources, ROLLER_SOURCE)
-    flow += [Spacer(1, 8 * mm), Paragraph("G. Kaynaklar", H1), *_bullets(sources)]
+    flow += [*_section("G. Kaynaklar"), *_bullets(sources)]
     return flow
 
 

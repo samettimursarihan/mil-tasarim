@@ -132,11 +132,11 @@ def _print_side(out, inp: ShaftInput, sec: SectionResult, side: SideResult, b1: 
         out(f"              = {fmt(st.smith * MPA)}·{fmt(st.b0.value, 4)}·{fmt(b1, 4)}/"
             f"({fmt(sec.section.beta_k, 3)}·{fmt(st.sigma_amplitude * MPA)}) = {fmt_safety(st.safety_fatigue)}")
     c = st.yield_case
-    if not axial and c.ratio == 1:
+    bending = fmt(bending_stress(c.moment, d) * MPA)
+    if not axial and c.ratio == 1 and bending == s_eg:       # belirleyici durumun σ_e'si σ_eg'den küçük olabilir
         out("    S_akma = Re/√(σ_eg² + 3τ²), tam torkla")
         out(f"           = {fmt(inp.yield_strength * MPA, 1)}/√({s_eg}² + 3·{tau}²) = {fmt_safety(st.safety_yield)}")
     else:
-        bending = fmt(bending_stress(c.moment, d) * MPA)
         total = f"({bending} + {fmt(axial_stress(c.axial, d) * MPA)})" if axial else bending
         when = "tam torkla" if c.ratio == 1 else f"{ratio_name(c.ratio)} iken"
         out(f"    S_akma = Re/√({'(σ_e + σ_ç)²' if axial else 'σ_e²'} + 3τ²), {when}")

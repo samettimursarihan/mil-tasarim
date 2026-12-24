@@ -287,7 +287,7 @@ def print_parts_list(sres: SelectionResult, out: Callable[[str], None] = print) 
             continue
         s = b.selected
         size = f"{fmt(s.bore * MM, 0)}×{fmt(s.outer * MM, 0)}×{fmt(s.width * MM, 0)}"
-        vals = f"C={fmt(s.dynamic_load / 1e3, 2)} kN, Lh={fmt_int(b.life_hours)} sa, s0={fmt(b.s0)}"
+        vals = f"C={fmt(s.dynamic_load / 1e3, 2)} kN, Lh={fmt_int(b.life_hours)} sa, s0={fmt_safety(b.s0, 2)}"
         out(f"{'Yatak ' + b.label:<14} {s.name:<10} {size:<12} {vals:<44} {mount:<15} {sres.part_status(b)}")
     for k in sres.keys:
         element = k.element
