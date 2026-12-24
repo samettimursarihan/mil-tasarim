@@ -13,17 +13,20 @@ klasöründe çalıştırılır.
 
 ## 1. Aşama – Statik Hesap
 
-Düz dişli ve kaplin taşıyan, iki yataklı bir milin statik yükler altında
-minimum dolu çapını von Mises kriterine göre hesaplar. Her adımı terminale
-yazar; kesme, moment ve tork diyagramlarını PNG olarak kaydeder. İstenirse PDF
-hesap raporu ve milin STEP modelini de üretir (4. aşama). Aynı hesaplar
-tarayıcıdaki [arayüzden](#arayüz) de yapılabilir.
+Üzerinde iki eleman (düz ya da helis dişli, kasnak, kaplin) taşıyan, iki yataklı
+bir milin statik yükler altında minimum dolu çapını von Mises kriterine göre
+hesaplar. Her adımı terminale yazar; kesme, moment, tork ve eksenel kuvvet
+diyagramlarını PNG olarak kaydeder. İstenirse PDF hesap raporu ve milin STEP
+modelini de üretir (4. aşama). Aynı hesaplar tarayıcıdaki [arayüzden](#arayüz)
+de yapılabilir.
 
 ### Kurulum ve kullanım
 
 ```bash
 pip install -r requirements.txt
 python -m shaft_sizing examples/ornek.yaml              # PNG: cikti/ornek_diyagramlar.png
+python -m shaft_sizing examples/ara_mil.yaml            # iki helis dişlili ara mil
+python -m shaft_sizing examples/kasnak_disli.yaml       # konsolda kasnak, yataklar arasında düz dişli
 python -m shaft_sizing girdi.yaml --output-dir sonuclar
 python -m pytest -v
 ```
@@ -35,19 +38,52 @@ python -m pytest -v
 | `power_kw` | İletilen güç | kW |
 | `speed_rpm` | Devir | d/dk |
 | `bearings.a_mm`, `bearings.b_mm` | Yatak konumları | mm |
-| `gear.x_mm` | Dişli konumu | mm |
-| `gear.pitch_diameter_mm` | Taksimat çapı | mm |
-| `gear.pressure_angle_deg` | Kavrama açısı (0°–45°) | ° |
-| `coupling.x_mm` | Kaplin konumu | mm |
+| `bearings.locating` | Eksenel kuvveti alan sabit yatak: `A` ya da `B`; isteğe bağlı, varsayılan `A` | – |
+| `elements` | Tam iki eleman (aşağıdaki tablo) | |
+| `rotation` | Sol uçtan bakınca dönüş: `cw` saat yönü, `ccw` tersi; isteğe bağlı, varsayılan `cw` | – |
+| `power_input` | Gücü mile veren eleman: 1 ya da 2; isteğe bağlı, varsayılan 2 | – |
+| `extra_loads[]` | Ek kuvvetler; isteğe bağlı: `name`, `x_mm` ve `fy_n`, `fz_n`, `fa_n` bileşenlerinden en az biri | mm, N |
 | `material.yield_strength_mpa` | Akma dayanımı Re | MPa |
 | `safety_factor` | Emniyet katsayısı S (≥ 1) | – |
 
-Örnek: [examples/ornek.yaml](../examples/ornek.yaml). Eksik, bilinmeyen veya
-geçersiz bir alan olduğunda program Türkçe bir hata mesajı verir ve 1 çıkış
-koduyla durur. YAML dosyasında ondalık ayırıcı noktadır.
+`elements` listesindeki her elemanın türü `type` alanındadır. Her sıra ve birleşim olabilir:
 
-A her zaman soldaki yataktır. A yatağı B'nin sağında girilirse iki konum yer
-değiştirir; terminalde, PDF'te ve arayüzde "Yataklar soldan sağa sıralandı" notu çıkar.
+| `type` | Zorunlu alanlar | İsteğe bağlı alanlar |
+|---|---|---|
+| `gear` (dişli) | `x_mm`, `pitch_diameter_mm`, `pressure_angle_deg` | `helix_angle_deg` (β, 0°–45°), `hand` (`right` sağ, `left` sol; β > 0 ise zorunlu), `mesh_angle_deg` |
+| `pulley` (kasnak) | `x_mm`, `diameter_mm`, `force_factor` (k ≥ 1) | `pull_angle_deg` |
+| `coupling` (kaplin) | `x_mm` | – |
+
+- `pressure_angle_deg`, helis dişlide normal kesitteki kavrama açısıdır (α_n).
+- `mesh_angle_deg`: karşı dişlinin dokunduğu yer. `pull_angle_deg`: kayışın mili çektiği yön. İkisinin de varsayılanı 0'dır.
+- `force_factor`: k = (S1 + S2)/(S1 − S2). Kol kuvvetleri oranı S1/S2 = 3 ise k = 2, zincirde k ≈ 1.
+
+Tek düz dişli ve kaplinden oluşan tasarım kısa biçimde de yazılabilir; `elements` yerine `gear`
+(`x_mm`, `pitch_diameter_mm`, `pressure_angle_deg`) ve `coupling` (`x_mm`) kullanılır. Dişli 1.,
+kaplin 2. eleman sayılır. İki biçim aynı dosyada birlikte kullanılamaz.
+
+| Bölüm | `elements` ile | `gear` ve `coupling` ile |
+|---|---|---|
+| `keys[].location` | 1 ya da 2 (elemanın sırası) | `gear` ya da `coupling` |
+| Kütleler (`stiffness`) | `masses_kg: [1. eleman, 2. eleman]` | `gear_mass_kg`, `coupling_mass_kg` |
+
+Örnekler: [ornek.yaml](../examples/ornek.yaml), [ara_mil.yaml](../examples/ara_mil.yaml),
+[kasnak_disli.yaml](../examples/kasnak_disli.yaml). Eksik, bilinmeyen veya geçersiz bir alan
+olduğunda program Türkçe bir hata mesajı verir ve 1 çıkış koduyla durur. YAML dosyasında ondalık
+ayırıcı noktadır.
+
+A her zaman soldaki yataktır. A yatağı B'nin sağında girilirse iki konum yer değiştirir;
+terminalde, PDF'te ve arayüzde "Yataklar soldan sağa sıralandı" notu çıkar. Sabit yatak seçimi
+konumuyla taşınır: sağdaki yatak sabit seçildiyse yine sağdaki yatak sabit kalır.
+
+### Eksenler ve yönler
+
+- x mil ekseni boyunca sağa, y yukarı, z mile sol uçtan bakınca sağa doğrudur. Ek kuvvetlerde artı
+  yönler de bunlardır: `fy_n` yukarı, `fz_n` sağa, `fa_n` mil boyunca sağa.
+- Açılar mile sol uçtan bakınca yukarıdan başlar ve saat yönünde artar: 0° üst, 90° sağ, 180° alt, 270° sol.
+- Bir θ açısındaki dışa ve saat yönündeki birim vektörler, (y, z) sırasıyla:
+  e_r(θ) = (cosθ, sinθ), e_t(θ) = (−sinθ, cosθ).
+- w = +1 saat yönünde, −1 ters yönde dönüştür. s = +1 gücü mile veren, −1 milden güç alan elemandır.
 
 ### Modüller
 
@@ -55,48 +91,69 @@ değiştirir; terminalde, PDF'te ve arayüzde "Yataklar soldan sağa sıralandı
 |---|---|
 | `shaft_sizing/models.py` | Veri sınıfları (SI birimleri) |
 | `shaft_sizing/input_loader.py` | YAML okuma, doğrulama, SI'ya çevirme |
+| `shaft_sizing/elements.py` | Elemanların adları, yönlerin yazıyla karşılığı |
 | `shaft_sizing/calculations.py` | Hesaplar (ekrana yazmaz, çizim yapmaz) |
 | `shaft_sizing/report.py` | Terminal raporu |
 | `shaft_sizing/plotting.py` | Diyagramlar (PNG) |
+| `shaft_sizing/force_plotting.py` | Kuvvet şeması (PNG) |
 
-Hesap fonksiyonları (`solve_reactions`, `compute_distributions`,
-`analyze_loads`) radyal kuvvetleri ve torkları liste olarak alır. YAML ise
-şimdilik tek dişli ve tek kaplin kabul eder.
+Hesap fonksiyonları (`solve_reactions`, `compute_distributions`, `analyze_loads`) kuvvetleri ve
+torkları liste olarak alır; `build_loads` elemanları ve ek kuvvetleri bu listelere çevirir.
 
 ### Hesap yöntemi
 
-1. ω = 2πn/60, T = P/ω
-2. Ft = 2T/d, Fr = Ft·tan α
-3. Düşey (Fr) ve yatay (Ft) düzlemde ayrı ayrı denge:
-   R_B = −Σ F_i·(x_i − x_A)/(x_B − x_A), R_A = −Σ F_i − R_B.
+1. ω = 2πn/60, T = P/ω. Tork iki eleman arasında T, dışında 0'dır.
+2. Elemanların mile etkittiği kuvvetler:
+   - **Dişli:** Ft = 2T/d, Fr = Ft·tan α_n/cos β, Fa = Ft·tan β (düz dişlide β = 0).
+     - (Fy, Fz) = −Fr·e_r(θ) + w·s·Ft·e_t(θ): Fr mile doğru, Ft gücü veren dişlide dönüş yönündedir.
+     - Fx = −h·w·s·Fa; sağ helis için h = +1, sol helis için −1.
+     - Fa eksenden d/2 uzakta etkidiği için eğilme momenti orada ΔM = (d/2)·Fx·e_r(θ) kadar sıçrar.
+   - **Kasnak:** F = k·2T/D, (Fy, Fz) = F·(cosψ, sinψ).
+   - **Kaplin:** yalnız tork iletir. **Ek kuvvet:** eksende etkir, ΔM = 0.
+3. Düşey ve yatay düzlemde ayrı ayrı denge:
+   R_B = −[Σ F_i·(x_i − x_A) − Σ ΔM_i]/(x_B − x_A), R_A = −Σ F_i − R_B.
    Bileşke tepki R = √(R_y² + R_z²).
-4. V(x) = Σ F_i (soldaki kuvvetler), M(x) = Σ F_i·(x − x_i), M = √(M_y² + M_z²).
+4. V(x) = Σ F_i (soldaki kuvvetler), M(x) = Σ [F_i·(x − x_i) + ΔM_i], M = √(M_y² + M_z²).
    İç tork T(x), kesitin sağındaki dış torkların toplamıdır.
-5. σ_eş = 16/(πd³)·√(4M² + 3T²) ≤ Re/S, buradan
-   d_min = [16·S/(π·Re)·√(4M² + 3T²)]^(1/3).
+5. Eksenel denge: sabit yatağın tepkisi −Σ Fx'tir. İç eksenel kuvvet N(x) = −Σ Fx (soldaki
+   kuvvetler, bu tepki dahil); çekme artıdır.
+6. σ = 32M/(πd³) + 4|N|/(πd²), τ = 16T/(πd³), σ_eş = √(σ² + 3τ²) ≤ Re/S. N = 0 ise
+   d_min = [16·S/(π·Re)·√(4M² + 3T²)]^(1/3); N ≠ 0 ise çap iki tarafta da olduğu için yinelemeyle bulunur.
 
-Süreksizlik noktalarında (yataklar, dişli, kaplin) kesme kuvveti ve tork hem
-sol (x⁻) hem sağ (x⁺) limitle hesaplanır. Kritik kesit, √(4M² + 3T²) ifadesinin
-en büyük olduğu yerdir ve x⁻ ile x⁺ ayrı ayrı değerlendirilir. Diyagramlardaki
+Süreksizlik noktalarında (yataklar, elemanlar, ek kuvvetler) kesme kuvveti, tork, eksenel kuvvet
+ve helis dişlide eğilme momenti hem sol (x⁻) hem sağ (x⁺) limitle hesaplanır. Kritik kesit, en
+büyük çapı gerektiren yerdir ve x⁻ ile x⁺ ayrı ayrı değerlendirilir. Diyagramlardaki
 sıçramalar dikey çizgi olarak görünür.
+
+### Yük durumları
+
+Burulma değişkense (`fatigue.torque_ratio` R ≠ 1) dişli kuvvetleri de torkla değişir. İletilen
+tork r·T iken Ft ve Fx r ile (işaretiyle), Fr |r| ile çarpılır; R < 0'da Ft ve Fa yön değiştirir.
+Kayış kuvveti ön gerilmeden geldiği için, ek kuvvetler de sabit oldukları için değişmez.
+
+Hesap r = 1 için, R ≠ 1 ise r = R için, R < 0 ise ayrıca r = 0 için yapılır. Her kesitte, yatakta ve
+sehimde en elverişsiz durum alınır; belirleyici durum tam tork değilse raporda "(r = −1)" gibi
+yazılır. Tek düz dişli ve kaplinde, ek kuvvet yoksa, bu her zaman tam torktur;
+o düzende rapora yük durumu yazılmaz.
 
 ### Varsayımlar
 
 - Kuvvetler ve tork, iletilen en büyük torka göre hesaplanır. 1. aşama yorulmayı hesaba
   katmaz; eğilmenin ve burulmanın değişmesi 2. aşamadadır. Darbe ve titreşim incelenmez.
-- Yataklar basit mesnettir (mafsal): radyal kuvvet taşır, moment taşımaz. Eksenel yük yoktur.
-- Mil, dişli ve kaplin ağırlıkları ihmal edilir.
-- Dişli kuvvetleri taksimat dairesine etkiyen tekil kuvvetlerdir. Ft yatay
-  düzlemde, Fr düşey düzlemdedir. Kuvvetlerin yönü (işareti) tepki ve
-  momentlerin büyüklüğünü değiştirmez.
+- Yataklar basit mesnettir (mafsal): radyal kuvvet taşır, moment taşımaz. Eksenel kuvvetin
+  tamamını sabit yatak alır; öbür yatak eksenel yönde serbesttir.
+- Mil ve elemanların ağırlıkları ihmal edilir; önemliyse ek kuvvet olarak girilebilir.
+- Dişli kuvvetleri taksimat dairesine etkiyen tekil kuvvetlerdir. Tek dişli ve kaplinde dişlinin
+  kavrama yeri, dönüş yönü ve gücün hangi elemandan girdiği düz dişlinin sonucunu değiştirmez.
+- Kayış kuvveti tork azalsa da sabit kabul edilir ve kasnağın ortasında, mil ekseninde etkir.
 - Kaplin yalnızca tork iletir; radyal kuvvet veya eğilme momenti oluşturmaz.
-- Tork, dişli ile kaplin arasında sabittir; bu aralığın dışında sıfırdır.
-  Kayıplar ihmal edilir.
+- Tork iki eleman arasında sabittir; bu aralığın dışında sıfırdır. Kayıplar ihmal edilir.
+- Burkulma kontrol edilmez.
 - Mil boyunca kesit sabittir; mil dolu ve dairesel kesitlidir. Kademe, kama
   yuvası gibi çentik etkileri yoktur (gerilme yığılma katsayısı 1).
 - Enine kesme kuvvetinin oluşturduğu kayma gerilmesi ihmal edilir; yalnızca
-  eğilme ve burulma gerilmeleri hesaba katılır.
-- Mil uçları, girdideki en dış elemanların (yatak, dişli, kaplin) konumlarıdır.
+  eğilme, burulma ve eksenel kuvvet gerilmeleri hesaba katılır.
+- Mil uçları, girdideki en dış konumlardır (yatak, eleman, ek kuvvet).
 - Malzeme sünektir. Emniyetli gerilme Re/S olarak alınır.
 
 ---
@@ -130,7 +187,7 @@ Re ikinci kez girilmez; 1. aşamadaki `material.yield_strength_mpa` kullanılır
 
 **Girdi kontrolleri**
 - Kademeler arasında boşluk ya da çakışma olamaz. Kademeler yatakları,
-  dişliyi, kaplini ve tüm kritik kesitleri kapsamalıdır.
+  elemanları, ek kuvvetleri ve tüm kritik kesitleri kapsamalıdır.
 - σ_eD < σ_eAk ve Re ≤ Rm olmalıdır.
 - `torque_ratio` −1 ile 1 arasında bir sayı olmalıdır.
 - βk ≥ 1, αk ≥ 1, 0 ≤ ηk ≤ 1 olmalıdır. Bir kesitte βk ile αk/ηk birlikte verilemez.
@@ -139,31 +196,34 @@ Re ikinci kez girilmez; 1. aşamadaki `material.yield_strength_mpa` kullanılır
 ### Hesap
 
 1. Ön çap (yalnızca burulma, bilgi amaçlı): d = [16T/(π·τ_em)]^(1/3)
-2. Her kesitte M ve T, 1. aşamadaki yük dağılımından alınır.
+2. Her kesitte M, T ve N, 1. aşamadaki yük dağılımından bütün yük durumları için alınır.
    - Kesit bir kademe geçişindeyse iki çaptan küçüğü kullanılır.
-   - Tork kesitte sıçrama yapıyorsa x⁻ ve x⁺ ayrı ayrı hesaplanır. Emniyet
-     katsayısı küçük olan taraf rapora esas alınır; gerekli çap iki tarafın büyüğüdür.
-3. Gerilmeler: σ_eg = 32M/(πd³), τ = 16T/(πd³). Burulma, R = Tmin/Tmax oranına göre ortalama
-   ve genliğe ayrılır: τ_bd = τ(1 + R)/2, τ_bg = τ(1 − R)/2.
-4. Eşdeğer gerilmeler: ortalama σ_vm = √3·τ_bd, genlik σ_vg = √(σ_eg² + 3τ_bg²).
-   R = 1 iken σ_vm = √3·τ ve σ_vg = σ_eg olur.
+   - Tork, eğilme momenti ya da eksenel kuvvet kesitte sıçrama yapıyorsa x⁻ ve x⁺ ayrı ayrı
+     hesaplanır. Emniyet katsayısı küçük olan taraf rapora esas alınır; gerekli çap iki tarafın büyüğüdür.
+3. Gerilmeler: σ_eg = 32M/(πd³) (yük durumlarının en büyüğü), τ = 16T/(πd³). Burulma,
+   R = Tmin/Tmax oranına göre ortalama ve genliğe ayrılır: τ_bd = τ(1 + R)/2, τ_bg = τ(1 − R)/2.
+   Eksenel gerilme de aynı biçimde ayrılır; N₁ tam torktaki, N_R r = R durumundaki eksenel kuvvettir:
+   σ_çd = 4·|N₁ + N_R|/(2πd²), σ_çg = 4·|N₁ − N_R|/(2πd²).
+4. Eşdeğer gerilmeler: ortalama σ_vm = √(σ_çd² + 3τ_bd²), genlik σ_vg = √((σ_eg + σ_çg)² + 3τ_bg²).
+   N = 0 ve R = 1 iken σ_vm = √3·τ ve σ_vg = σ_eg olur.
 5. Smith: σ_ed' = min[σ_eD − σ_vm(1 − tan36°), σ_eAk − σ_vm]. σ_vg > 0 ve σ_ed' ≤ 0 ise kesit yetersizdir.
 6. S_yorulma = σ_ed'·b0·b1/(βk·σ_vg). σ_vg = 0 ise S = ∞ olur ve raporda "yorulma yok" yazar.
-7. S_akma = Re/√(σ_eg² + 3τ²). Akma kontrolü her zaman tam torkla yapılır; R'ye bağlı değildir.
+7. S_akma = Re/√((32M/(πd³) + 4|N|/(πd²))² + 3(16|r|T/(πd³))²), yük durumlarının en küçüğü.
+   Tek düz dişli ve kaplinde, ek kuvvet yoksa, en küçüğü tam torktadır; R'ye bağlı değildir.
 8. Gerekli çap: S_yorulma ≥ S ve S_akma ≥ S koşullarını birlikte sağlayan en
    küçük çaptır. b0 çapla değiştiği için sayısal olarak bulunur (1 mm–2 m
    arasında logaritmik tarama, ardından ikiye bölme). Mevcut çap bu değerle
    karşılaştırılarak UYGUN / YETERSİZ kararı verilir.
 
 **Sıfır toleransı:** |M| < 1e-9·M_max ise M = 0, |T| < 1e-9·T ise T = 0
-sayılır. İkisi de sıfırsa kesit "YÜKSÜZ" olarak raporlanır ve gerekli çap aranmaz.
+sayılır. M, T ve N'nin üçü de sıfırsa kesit "YÜKSÜZ" olarak raporlanır ve gerekli çap aranmaz.
 
 **Kapsam uyarısı:** Aşağıdaki konumlar kritik kesitler listesinde yoksa
 raporun sonunda belirgin bir uyarı çıkar:
-- 1. aşamada bulunan kritik kesit,
-- M_max'ın olduğu kesit,
+- 1. aşamada bulunan kritik kesit (yük durumlarının en elverişsizi),
+- M_max'ın olduğu kesit (yük durumlarının en büyüğü),
 - çapın değiştiği her kademe geçişi,
-- burulma değişkense (R ≠ 1) dişlinin ve kaplinin konumu; buralarda moment olmasa da yorulma vardır.
+- burulma değişkense (R ≠ 1) iki elemanın konumu; buralarda moment olmasa da yorulma vardır.
 
 Bu durumda genel sonuç "UYGUN (eksik kesit var)" (ya da "YETERSİZ (eksik kesit
 var)") olarak yazılır.
@@ -176,16 +236,17 @@ altına inildiğinde de geçerlidir.
 ### 2. aşama varsayımları
 
 - Dönen milde eğilme gerilmesi tam değişkendir (genlik σ_eg, ortalama 0). Smith
-  diyagramındaki ortalama gerilme σ_vm yalnızca burulmadan gelir.
+  diyagramındaki ortalama gerilme σ_vm burulmadan ve eksenel kuvvetten gelir.
 - Burulma türü girilmezse burulma sabit kabul edilir (R = 1). Mil sık ters dönüyor ya da
   dur-kalk çalışıyorsa `torque_ratio` değiştirilmelidir; yoksa gerçek emniyet
   hesaplanandan düşük olur.
-- Ortalama ve genlik gerilmeleri ayrı eşdeğer gerilmelerde toplanır (V. Temiz, Miller ve
-  Akslar). Eğilme ve burulma genliklerinin aynı anda etkidiği kabul edilir.
+- Ortalama ve genlik gerilmeleri ayrı eşdeğer gerilmelerde toplanır; eksenel gerilmenin ortalaması
+  burulmanın ortalamasıyla, genliği eğilmenin genliğiyle birleşir (V. Temiz, Miller ve Akslar).
+  Genliklerin aynı anda etkidiği kabul edilir.
 - Çevrim sayısı sınırsızdır (sonsuz ömür). Seyrek dur-kalkta R = 0 güvenli tarafta kalır.
 - Smith diyagramının üst sınırı σ_eD + σ_m·tan36° doğrusudur ve σ_eAk'de kesilir.
   Basınç tarafı ve negatif ortalama gerilme incelenmez.
-- βk yalnızca genliğe (σ_vg) uygulanır; tek βk hem eğilme hem burulma genliği için
+- βk yalnızca genliğe (σ_vg) uygulanır; tek βk eğilme, burulma ve eksenel kuvvet genlikleri için
   kullanılır. Ortalama gerilmeye ve akma kontrolüne uygulanmaz.
 - b0 ve b1 yalnızca yorulma dayanımını düşürür. Akma kontrolünde Re doğrudan kullanılır.
 - Kademe geçişinde gerilme hesabı küçük çapla yapılır. Geçişin geometrisi
@@ -217,17 +278,19 @@ bearings_design:
   life_hours: 20000          # hedef ömür Lh [saat]
   catalog: katalog.yaml      # isteğe bağlı; yol girdi dosyasına göre. Yoksa shaft_sizing/data/bearing_catalog.yaml
 keys:
-  - {name: Dişli federi, location: gear, hub_width_mm: 40, form: A,
+  - {name: Dişli federi, location: gear, hub_width_mm: 40, form: A,     # elements biçiminde location: 1 ya da 2
      p_shaft_allow_mpa: 100, p_hub_allow_mpa: 80, tau_allow_mpa: 60}
 ```
 
 Katalog YAML'ında her rulman için `name`, `d_mm`, `D_mm`, `B_mm`, `C_kn` ve
-`C0_kn` alanları bulunur. Her yere (dişli ya da kaplin) en fazla bir feder tanımlanabilir.
+`C0_kn` alanları bulunur. Bileşik yük katsayısı `f0` isteğe bağlıdır; yatak eksenel yük taşıyorsa
+gerekir. Her elemana en fazla bir feder tanımlanabilir.
 
 ### Rulman seçimi
 
-1. F, yatağın bileşke tepkisidir (1. aşama). İç çap, yatağın oturduğu kademenin çapıdır.
-2. L = 60·n·Lh/10⁶ [milyon devir], C_gerekli = F·L^(1/3).
+1. F, yatağın bileşke tepkisidir (1. aşama), yük durumlarının en büyüğü. İç çap, yatağın oturduğu
+   kademenin çapıdır.
+2. L = 60·n·Lh/10⁶ [milyon devir], C_gerekli = F·L^(1/3). Eksenel yük varsa F yerine aşağıdaki P kullanılır.
 3. Adaylar şu koşulları birlikte sağlamalıdır: iç çap uyuyor, C ≥ C_gerekli,
    rulman genişliği kademeye sığıyor. Sığma koşulu: rulman yatak konumuna
    ortalanır ve tek bir kademenin içinde kalır. Adaylar arasından dış çapı en
@@ -236,6 +299,24 @@ Katalog YAML'ında her rulman için `name`, `d_mm`, `D_mm`, `B_mm`, `C_kn` ve
    hesaplanır. s0 < 1 ise sonuç YETERSİZ olur.
 5. F = 0 ise yatak yüksüz sayılır: C_gerekli = 0, ömür ve s0 sonsuzdur. Yine
    de sığan rulmanlar arasından dış çapı en küçük olan seçilir.
+
+**Bileşik yük (radyal ve eksenel):** Fr = |R|, Fa = |Σ Fx|. Fa yalnız sabit yataktadır, öbüründe 0'dır.
+Fa > 0 iken her aday için ayrı ayrı q = f0·Fa/C0 hesaplanır; e ve Y tablodan doğrusal ara değerle bulunur
+(q < 0,3 ise ilk sütun):
+
+| q | 0,3 | 0,5 | 0,9 | 1,6 | 3,0 | 6,0 |
+|---|---|---|---|---|---|---|
+| e | 0,22 | 0,24 | 0,28 | 0,32 | 0,36 | 0,43 |
+| Y | 2,0 | 1,8 | 1,6 | 1,4 | 1,2 | 1,0 |
+
+- Fa/Fr > e ise P = max(Fr, 0,56·Fr + Y·Fa), değilse P = Fr.
+- P0 = max(Fr, 0,6·Fr + 0,5·Fa).
+- C_gerekli = P·L^(1/3), Lh = (C/P)³·10⁶/(60n), s0 = C0/P0.
+- q > 6 ise aday elenir: "eksenel yük bu rulman için fazla".
+- Birden çok yük durumunda P ve P0'ın en büyüğü alınır.
+
+X, Y ve e değerleri normal boşluklu sabit bilyalı rulman içindir (V. Temiz, Rulmanlı Yataklar). f0
+değerleri SKF kataloğundandır; 6007, 6207 ve 6307'de NSK'nın 14,8, 13,8 ve 13,2 değerleri yuvarlandı.
 
 ### Feder seçimi
 
@@ -249,10 +330,12 @@ Katalog YAML'ında her rulman için `name`, `d_mm`, `D_mm`, `B_mm`, `C_kn` ve
    ortalanır ve ikisi de tek bir kademenin içinde kalmalı. Seçilen boy için
    gerçek p ve τ, taşıyıcı boy l = L − b (form A) ya da l = L (form B) ile raporlanır.
 5. Feder takılan yer kritik kesitler listesinde yoksa kapsam uyarısına eklenir.
+6. Feder eksenel kuvvet taşımaz. Helis dişlide feder varsa program, eksenel kuvvetin omuz, burç ya da
+   segmanla karşılanması gerektiğini not olarak yazar.
 
 ### Montaj ve çakışma
 
-- **Montaj:** Her rulman, dişli ve kaplin milin en az bir ucundan yerine
+- **Montaj:** Her rulman ve eleman milin en az bir ucundan yerine
   takılabilmelidir. Elemanın oturduğu kademeden mil ucuna kadar o taraftaki
   hiçbir kademe çapı oturma çapından büyük olmamalıdır. İki taraf da
   engelliyse sonuç YETERSİZ olur ("monte edilemez"). Raporda ve parça
@@ -272,7 +355,8 @@ Katalog YAML'ında her rulman için `name`, `d_mm`, `D_mm`, `B_mm`, `C_kn` ve
 | Kademe çapı katalogda yok (mevcut iç çaplar listelenir) | Hata |
 | Kademe çapı feder tablosunun dışında (≤ 12 veya > 50 mm) | Hata |
 | Göbek kademeye sığmıyor; yatak ya da eleman tam kademe geçişinde | Hata |
-| Uygun rulman yok (C yetmiyor ya da kademeye sığmıyor), s0 < 1 | YETERSİZ |
+| Yatak eksenel yük taşıyor ama özel katalogda `f0` yok | Hata |
+| Uygun rulman yok (C yetmiyor, kademeye sığmıyor ya da eksenel yük fazla), s0 < 1 | YETERSİZ |
 | Feder boyu Lmax'ı ya da göbek genişliğini aşıyor | YETERSİZ |
 | Eleman monte edilemiyor; rulman ve göbek çakışıyor | YETERSİZ |
 
@@ -282,11 +366,13 @@ kesit varsa "(eksik kesit var)" eki yazılır.
 
 ### 3. aşama varsayımları
 
-- **Eksenel yük yoktur.** Rulmanlar yalnızca radyal yük taşır (P = F).
-- **Rulmanların eksenel tespiti kontrol edilmez.** Sabit ve serbest yatak
-  düzeni, segman ve omuz yüksekliği incelenmez.
+- **Eksenel yükü yalnız sabit yatağın rulmanı taşır.** Eksenel kuvvet yoksa rulmanlar
+  yalnızca radyal yük taşır (P = F).
+- **Rulmanların eksenel tespiti kontrol edilmez.** Segman, omuz yüksekliği ve serbest yatağın
+  eksenel yönde gerçekten kayabildiği incelenmez.
 - Ömür L10'dur (güvenilirlik %90). a1, a23 gibi düzeltme katsayıları ve
   işletme faktörü kullanılmaz. Devir sabittir.
+- Rulman ömrü, yük durumları arasında değişse de sürekli en büyük eşdeğer yükle hesaplanır.
 - Rulman ve göbek, ait oldukları elemanın konumuna ortalanır.
 - Feder tam torku iletir ve yükün yan yüzeylere düzgün yayıldığı kabul edilir.
   Feder yuvasının mil mukavemetine etkisi 2. aşamadaki βk ile hesaba girer.
@@ -295,7 +381,7 @@ kesit varsa "(eksik kesit var)" eki yazılır.
 - Montaj kontrolünde yalnızca kademe çapları dikkate alınır. Geçme toleransları,
   segman yuvaları ve diğer elemanların montaj sırası hesaba katılmaz. Çapı
   oturma çapına eşit olan bir kademe montaja engel sayılmaz.
-- Profil çiziminde dişli taksimat çapıyla, kaplin ise sembolik yükseklikle çizilir.
+- Profil çiziminde dişli taksimat çapıyla, kasnak kendi çapıyla, kaplin ise sembolik yükseklikle çizilir.
 
 ---
 
@@ -373,7 +459,7 @@ python -m shaft_sizing examples/tasarim_rijitlik.yaml --pdf
 
 | Alan | Açıklama | Varsayılan |
 |---|---|---|
-| `gear_mass_kg`, `coupling_mass_kg` | Dişli ve kaplin kütlesi [kg]; 0 olabilir | zorunlu |
+| `gear_mass_kg`, `coupling_mass_kg` ya da `masses_kg` | Elemanların kütlesi [kg]; 0 olabilir. `elements` biçiminde `masses_kg: [1. eleman, 2. eleman]` | zorunlu |
 | `e_gpa`, `g_gpa` | Elastisite ve kayma modülü [GPa] | 210, 81 |
 | `density_kg_m3` | Yoğunluk; `cad` bloğunda yazılmışsa o kullanılır | 7850 |
 | `shear_deformation` | Kayma etkisi (`true` / `false`). `false`: ders kitaplarındaki basit kiriş teorisi | `true` |
@@ -388,27 +474,32 @@ birbiriyle uyumsuzdur ve program hata verir.
 ### Rijitlik hesabı
 
 1. Mil, Timoshenko kiriş elemanlarına bölünür. Mil uçları, kademe sınırları, yataklar,
-   dişli ve kaplin düğümdür; en büyük eleman boyu mil boyunun 1/120'sidir.
+   elemanlar ve ek kuvvetlerin yerleri düğümdür; en büyük eleman boyu mil boyunun 1/120'sidir.
    - Kesit katsayısı: κ = 6(1 + ν)/(7 + 6ν) (dolu daire). E = 210, G = 81 GPa için ν = 0,2963, κ = 0,8861.
    - L boyundaki elemanın kayma oranı: Φ = 12·E·I/(κ·G·A·L²).
    - Rijitlik matrisi: K = E·I/[L³(1 + Φ)] ·
      [[12, 6L, −12, 6L], [6L, (4 + Φ)L², −6L, (2 − Φ)L²], [−12, −6L, 12, −6L], [6L, (2 − Φ)L², −6L, (4 + Φ)L²]]
    - `shear_deformation: false` iken Φ = 0 alınır (Euler-Bernoulli kirişi) ve kesitlerin
      dönme eylemsizliği hesaba katılmaz.
-2. Yük F = √(Ft² + Fr²) dişlidedir ve K·u = F çözülür. Sehimde artı yön yük
-   yönüdür. En büyük değerler elemanların içinde de aranır; arama ve grafik, elemanın
-   aynı y(u) ve θ(u) fonksiyonlarını kullanır.
+2. Düşey ve yatay düzlem için K·u = F ayrı ayrı çözülür: sehim serbestliğine Fy ya da Fz, dönme
+   serbestliğine −ΔM'nin o düzlemdeki bileşeni konur.
+   - |δ| = √(δ_y² + δ_z²), |θ| = √(θ_y² + θ_z²).
+   - Bütün kuvvetler tek düzlemdeyse (örneğin tek düz dişli) o düzlemde tek çözüm yeter; sehim
+     işaretlidir ve artı yön yük yönüdür.
+   - Çözüm her yük durumu için yapılır, kararda en büyüğü alınır.
+   - En büyük değerler elemanların içinde de aranır; arama ve grafik, elemanın aynı y(u) ve θ(u)
+     fonksiyonlarını kullanır.
 3. Eğim, kesitin dönmesi θ'dır. Kayma etkisi açıkken θ, sehim eğrisinin eğiminden kayma
    açısı kadar farklıdır.
 4. Kritik devirler det(K − ω²·M) = 0 denkleminden bulunur; ilk üçü yazılır. M, milin
-   tutarlı kütle matrisi (öteleme ve kesitlerin dönme eylemsizliği) ile dişli ve kaplinin
+   tutarlı kütle matrisi (öteleme ve kesitlerin dönme eylemsizliği) ile iki elemanın
    noktasal kütlelerinden oluşur.
-5. El kontrolü: c = F/y, ω = √(c/m), yalnız dişli kütlesiyle. Karara katılmaz;
-   dişli kütlesi 0 ise yapılmaz.
-6. Burulma: dişli ile kaplin arasında φ = Σ T·L/(G·Ip). Ortalama (φ/L), en büyük
+5. El kontrolü: ω = √(1/(m·δ₁₁)), kütlesi 0 olmayan ilk dişli ya da kasnak için; δ₁₁ o noktadaki birim
+   kuvvetin aynı noktadaki sehmidir (tek kuvvetli milde 1/δ₁₁ = F/y). Karara katılmaz.
+6. Burulma: iki eleman arasında φ = Σ T·L/(G·Ip). Ortalama (φ/L), en büyük
    yerel değer ve sınırı sağlayan düz mil çapı d = [32T/(π·G·φ')]^(1/4) yazılır.
-7. Karşılaştırma: kayma etkisi açıkken aynı mil basit kiriş teorisiyle de çözülür; dişlideki
-   sehim, en büyük sehim ve n_kr1 tek satırda yazılır. Karara katılmaz.
+7. Karşılaştırma: kayma etkisi açıkken aynı mil basit kiriş teorisiyle de çözülür; dişlideki (ya da
+   kasnaktaki) sehim, en büyük sehim ve n_kr1 tek satırda yazılır. Karara katılmaz.
 
 ### Karar
 
@@ -428,17 +519,17 @@ kadar aşıldığı yazılır.
 - **Yataklar rijittir.** Gerçek rulmanlar, yatak yuvaları ve gövde esner. Bu
   esneklik sistemi yumuşatır; **gerçek kritik devir hesaplanandan düşük**, gerçek
   sehim daha büyüktür. Devir yasak bölgenin altına yakınsa bu fark önemlidir.
-- **Jiroskopik etki yoktur.** Dişli ve kaplin noktasal kütledir; onların dönme
-  eylemsizlikleri hesaba katılmaz.
+- **Jiroskopik etki yoktur.** Elemanlar noktasal kütledir; dönme eylemsizlikleri hesaba
+  katılmaz. Ek kuvvetlerin kütlesi kritik devre katılmaz.
 - **Feder yuvaları ihmal edilir.** Yuvalar rijitliği biraz azaltır; gerçek sehim
   ve burulma biraz daha büyüktür.
-- **Göbekler ihmal edilir.** Dişli ve kaplin göbeklerinin mili rijitleştirmesi
-  hesaba katılmaz.
+- **Göbekler ihmal edilir.** Göbeklerin mili rijitleştirmesi hesaba katılmaz.
 - Kayma etkisi ve mil kesitlerinin dönme eylemsizliği hesaba katılır. Kapatılırsa kısa ve
   kalın millerde sehim düşük, kritik devirler (özellikle ikinci ve üçüncü) yüksek çıkar.
 - Kademe geçişinde kesit birden değişir. Omuz yakınındaki gerilme dağılımının rijitliğe
   etkisi hesaba katılmaz.
-- Sehim yalnızca dişli kuvvetinden hesaplanır; ağırlıkların sehmi katılmaz.
+- Sehim eleman kuvvetlerinden ve ek kuvvetlerden hesaplanır; ağırlıkların sehmi katılmaz.
+- Eksenel kuvvetin sehme etkisi hesaba katılmaz.
 - Sönüm, balanssızlık ve burulma titreşimi incelenmez.
 
 ### Modüller
@@ -470,6 +561,12 @@ Kapatmak için açılan komut penceresini kapatın.
   doldurulur. Kademe, kritik kesit ve yuvarlatma tablolarında satır eklemek için
   alttaki boş satıra yazılır; silmek için satır seçilip çöp kutusuna basılır.
   Tamamen boş satırlar yok sayılır, yarım satırlar satır numarasıyla bildirilir.
+- **Elemanlar ve yönler:** "Yük ve konumlar" sekmesinde iki elemanın türü (Dişli, Kasnak, Kaplin), güç
+  girişi, dönüş yönü ve sabit yatak seçilir; alanlar seçilen türe göre değişir. Açılar mile sol uçtan
+  bakınca verilir: 0° üst, 90° sağ, 180° alt, 270° sol. Ek kuvvetler tabloya yazılır. Tek düz dişli ve
+  kaplinli tasarım kısa biçimde (`gear`, `coupling`), öbürleri `elements` listesiyle kaydedilir.
+- **Kuvvet şeması:** Yeni seçeneklerden biri kullanıldığında grafiklerin başında, mile sol uçtan
+  bakışta her elemanın kuvvetleri okla gösterilir. ⊗ sağa (bakandan uzağa), ⊙ sola (bakana doğru).
 - **Sayı yazımı:** Alanlarda ve tablolarda "7,5" ile "7.5" aynıdır; tarayıcının dili
   sonucu değiştirmez. Hem nokta hem virgül içeren ("1.500,5"), sayı olmayan ya da boş
   girişte değer tahmin edilmez, hata mesajı çıkar. Tek ayırıcı her zaman ondalıktır:
