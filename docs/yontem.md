@@ -223,7 +223,11 @@ raporun sonunda belirgin bir uyarı çıkar:
 - 1. aşamada bulunan kritik kesit (yük durumlarının en elverişsizi),
 - M_max'ın olduğu kesit (yük durumlarının en büyüğü),
 - çapın değiştiği her kademe geçişi,
-- burulma değişkense (R ≠ 1) iki elemanın konumu; buralarda moment olmasa da yorulma vardır.
+- burulma değişkense (R ≠ 1) iki elemanın konumu; buralarda moment olmasa da yorulma vardır,
+- feder takılan yerler (3. aşama).
+
+Aynı konum için tek uyarı yazılır. Kritik kesit ile M_max kesiti aynı yerdeyse ikisi tek uyarıda
+birleşir; feder aynı yerdeyse ayrıca yazılmaz.
 
 Bu durumda genel sonuç "UYGUN (eksik kesit var)" (ya da "YETERSİZ (eksik kesit
 var)") olarak yazılır.
@@ -276,28 +280,33 @@ python -m shaft_sizing examples/tasarim.yaml
 ```yaml
 bearings_design:
   life_hours: 20000          # hedef ömür Lh [saat]
+  free_bearing: roller       # isteğe bağlı; serbest yatağın rulmanı: ball bilyalı (varsayılan), roller silindirik makaralı (NU)
   catalog: katalog.yaml      # isteğe bağlı; yol girdi dosyasına göre. Yoksa shaft_sizing/data/bearing_catalog.yaml
 keys:
   - {name: Dişli federi, location: gear, hub_width_mm: 40, form: A,     # elements biçiminde location: 1 ya da 2
      p_shaft_allow_mpa: 100, p_hub_allow_mpa: 80, tau_allow_mpa: 60}
 ```
 
-Katalog YAML'ında her rulman için `name`, `d_mm`, `D_mm`, `B_mm`, `C_kn` ve
-`C0_kn` alanları bulunur. Bileşik yük katsayısı `f0` isteğe bağlıdır; yatak eksenel yük taşıyorsa
-gerekir. Her elemana en fazla bir feder tanımlanabilir.
+Katalog YAML'ında iki liste bulunur: `bearings` sabit bilyalı, `roller_bearings` silindirik makaralı
+(NU) rulmanlar. Özel katalogda ikincisi isteğe bağlıdır; yalnız `free_bearing: roller` için gerekir.
+Her rulmanda `name`, `d_mm`, `D_mm`, `B_mm`, `C_kn` ve `C0_kn` alanları vardır. Bilyalıda bileşik yük
+katsayısı `f0` isteğe bağlıdır; yatak eksenel yük taşıyorsa gerekir. Aynı ad iki listede birden
+olamaz. Her elemana en fazla bir feder tanımlanabilir.
 
 ### Rulman seçimi
 
 1. F, yatağın bileşke tepkisidir (1. aşama), yük durumlarının en büyüğü. İç çap, yatağın oturduğu
    kademenin çapıdır.
 2. L = 60·n·Lh/10⁶ [milyon devir], C_gerekli = F·L^(1/3). Eksenel yük varsa F yerine aşağıdaki P kullanılır.
-3. Adaylar şu koşulları birlikte sağlamalıdır: iç çap uyuyor, C ≥ C_gerekli,
+3. Statik emniyet s0 = C0/F en az 1 olmalıdır (makaralı rulmanda 1,5).
+4. Adaylar şu koşulları birlikte sağlamalıdır: iç çap uyuyor, C ≥ C_gerekli, s0 yetiyor,
    rulman genişliği kademeye sığıyor. Sığma koşulu: rulman yatak konumuna
    ortalanır ve tek bir kademenin içinde kalır. Adaylar arasından dış çapı en
    küçük olan seçilir (eşitlikte C'si büyük olan).
-4. Seçilen rulman için gerçek ömür Lh = (C/F)³·10⁶/(60n) ve s0 = C0/F
-   hesaplanır. s0 < 1 ise sonuç YETERSİZ olur.
-5. F = 0 ise yatak yüksüz sayılır: C_gerekli = 0, ömür ve s0 sonsuzdur. Yine
+   - C'si yeten rulman var ama hiçbirinin s0'ı yetmiyorsa bunlardan C0'ı en büyük olan yazılır ve
+     sonuç YETERSİZ olur. s0 yalnız çok yavaş dönen millerde belirleyicidir.
+5. Seçilen rulman için gerçek ömür Lh = (C/F)³·10⁶/(60n) hesaplanır.
+6. F = 0 ise yatak yüksüz sayılır: C_gerekli = 0, ömür ve s0 sonsuzdur. Yine
    de sığan rulmanlar arasından dış çapı en küçük olan seçilir.
 
 **Bileşik yük (radyal ve eksenel):** Fr = |R|, Fa = |Σ Fx|. Fa yalnız sabit yataktadır, öbüründe 0'dır.
@@ -318,6 +327,25 @@ Fa > 0 iken her aday için ayrı ayrı q = f0·Fa/C0 hesaplanır; e ve Y tabloda
 X, Y ve e değerleri normal boşluklu sabit bilyalı rulman içindir (V. Temiz, Rulmanlı Yataklar). f0
 değerleri SKF kataloğundandır; 6007, 6207 ve 6307'de NSK'nın 14,8, 13,8 ve 13,2 değerleri yuvarlandı.
 
+**Serbest yatakta silindirik makaralı rulman (`free_bearing: roller`):** Sabit yatak her zaman
+bilyalıdır; öbür yatağın rulmanı yalnız `roller_bearings` listesinden seçilir. NU tipinde mil ısınıp
+uzadıkça rulmanın içinde kayar.
+
+| | Sabit bilyalı | Silindirik makaralı (NU) |
+|---|---|---|
+| Eşdeğer yük | P, P0 (yukarıdaki kural) | P = P0 = Fr |
+| Gerekli C | P·L^(1/3) | P·L^(3/10) |
+| Ömür Lh | (C/P)³·10⁶/(60n) | (C/P)^(10/3)·10⁶/(60n) |
+| En küçük s0 | 1 | 1,5 |
+
+Üsler ve s0 sınırları V. Temiz, Rulmanlı Yataklar'dandır; NU 2 ve NU 3 serisinin ölçüleri ve yük
+sayıları SKF kataloğundandır. Makaralı rulmanda iki uyarı vardır, ikisi de sonucu değiştirmez:
+
+- En büyük Fr < 0,02·C ise makaralar kayabilir; bilyalı rulman daha uygundur (SKF, gerekli en küçük
+  yük). F = 0 iken de yazılır.
+- NU tipi rulman en çok 4′ (1,1636·10⁻³ rad) eğim kaldırır (SKF, NU 2 ve NU 3 serileri). Rijitlik
+  hesabı varsa ve milin o yataktaki eğimi bunu aşıyorsa uyarı yazılır.
+
 ### Feder seçimi
 
 1. d, elemanın oturduğu kademenin çapıdır. Kesit tablosu alt < d ≤ üst kuralıyla seçilir.
@@ -329,7 +357,8 @@ değerleri SKF kataloğundandır; 6007, 6207 ve 6307'de NSK'nın 14,8, 13,8 ve 1
 4. Kontroller: L ≤ Lmax ve L < göbek genişliği olmalı. Göbek ve feder elemana
    ortalanır ve ikisi de tek bir kademenin içinde kalmalı. Seçilen boy için
    gerçek p ve τ, taşıyıcı boy l = L − b (form A) ya da l = L (form B) ile raporlanır.
-5. Feder takılan yer kritik kesitler listesinde yoksa kapsam uyarısına eklenir.
+5. Feder takılan yer kritik kesitler listesinde yoksa ve o yer için başka kapsam uyarısı
+   çıkmadıysa uyarı yazılır.
 6. Feder eksenel kuvvet taşımaz. Helis dişlide feder varsa program, eksenel kuvvetin omuz, burç ya da
    segmanla karşılanması gerektiğini not olarak yazar.
 
@@ -348,6 +377,25 @@ değerleri SKF kataloğundandır; 6007, 6207 ve 6307'de NSK'nın 14,8, 13,8 ve 1
 - Sığma ve çakışma karşılaştırmalarında 1e-9 m tolerans kullanılır. Örneğin
   kademe sınırına tam değen bir göbek sığar sayılır.
 
+### Eksenel kuvvetin dayandığı yüzeyler
+
+Feder eksenel kuvvet taşımaz; helis dişlinin ve sabit yatağın bir omza, burca, segmana ya da somuna
+dayanması gerekir. Eksenel kuvvet varsa program kademe çaplarından omuz olup olmadığına bakar:
+
+1. Helis dişli: Fx sağa ise dişli sağ yüzünden, sola ise sol yüzünden dayanır.
+2. Sabit yatak: Σ Fx mili sağa itiyorsa iç bilezik sol yüzünden, sola itiyorsa sağ yüzünden tutulur;
+   mil, bileziği o yandaki omuzla iter.
+3. O yandaki ilk farklı çaplı kademenin çapı oturma çapından büyükse omuz vardır. Küçükse ya da o yanda
+   başka kademe yoksa (mil ucu) omuz yoktur.
+4. Boşluk, omuz ile o yandaki yüz arasındaki uzaklıktır. Yüzün yeri dişlide federdeki göbek
+   genişliğinden, yatakta seçilen rulmanın B'sinden bulunur; genişlik belli değilse boşluk yazılmaz.
+   Boşluk varsa araya burç konur ya da kademe sınırı kaydırılır.
+5. Bütün yük durumlarına bakılır. R < 0'da kuvvet yön değiştirdiği için iki yön de yazılır; her yönde o
+   yöndeki en büyük kuvvet verilir.
+
+Omuz yoksa yerler tek bir notta toplanır. Kontrol genel sonuca katılmaz. Kasnak, kaplin ve ek kuvvet
+için satır yazılmaz.
+
 ### Hata mı, YETERSİZ mi?
 
 | Durum | Sonuç |
@@ -356,9 +404,14 @@ değerleri SKF kataloğundandır; 6007, 6207 ve 6307'de NSK'nın 14,8, 13,8 ve 1
 | Kademe çapı feder tablosunun dışında (≤ 12 veya > 50 mm) | Hata |
 | Göbek kademeye sığmıyor; yatak ya da eleman tam kademe geçişinde | Hata |
 | Yatak eksenel yük taşıyor ama özel katalogda `f0` yok | Hata |
-| Uygun rulman yok (C yetmiyor, kademeye sığmıyor ya da eksenel yük fazla), s0 < 1 | YETERSİZ |
+| `free_bearing: roller` seçili ama özel katalogda `roller_bearings` yok; aynı ad iki listede birden | Hata |
+| Serbest yatağın kademe çapı için makaralı rulman yok (listedeki iç çaplar yazılır) | Hata |
+| Uygun rulman yok (C yetmiyor, kademeye sığmıyor ya da eksenel yük fazla) | YETERSİZ |
+| C'si yeten hiçbir rulmanın s0'ı yetmiyor (bilyalıda 1, makaralıda 1,5) | YETERSİZ |
 | Feder boyu Lmax'ı ya da göbek genişliğini aşıyor | YETERSİZ |
 | Eleman monte edilemiyor; rulman ve göbek çakışıyor | YETERSİZ |
+| Makaralı rulmanda yük çok az ya da yataktaki eğim 4′ sınırını aşıyor | Yalnız uyarı |
+| Eksenel kuvvetin dayanacağı omuz yok | Yalnız not |
 
 **Genel sonuç:** Yorulma kesitleri, rulmanlar, federler, montaj ve çakışma
 kontrollerinden herhangi biri YETERSİZ ise genel sonuç da YETERSİZ olur. Eksik
@@ -368,8 +421,10 @@ kesit varsa "(eksik kesit var)" eki yazılır.
 
 - **Eksenel yükü yalnız sabit yatağın rulmanı taşır.** Eksenel kuvvet yoksa rulmanlar
   yalnızca radyal yük taşır (P = F).
-- **Rulmanların eksenel tespiti kontrol edilmez.** Segman, omuz yüksekliği ve serbest yatağın
-  eksenel yönde gerçekten kayabildiği incelenmez.
+- **Omuz kontrolü yalnız kademe çaplarına bakar.** Omuz yüksekliği, segman ve somun hesaplanmaz.
+  Eksenel kuvvet yoksa rulmanların eksenel tespiti hiç kontrol edilmez.
+- Bilyalı serbest yatağın eksenel yönde gerçekten kayabildiği incelenmez. NU tipi rulman eksenel
+  kuvvet taşımaz ve mil uzayınca içinde kayar; bu yüzden iki bileziği de eksenel yönde tutulmalıdır.
 - Ömür L10'dur (güvenilirlik %90). a1, a23 gibi düzeltme katsayıları ve
   işletme faktörü kullanılmaz. Devir sabittir.
 - Rulman ömrü, yük durumları arasında değişse de sürekli en büyük eşdeğer yükle hesaplanır.
@@ -382,6 +437,7 @@ kesit varsa "(eksik kesit var)" eki yazılır.
   segman yuvaları ve diğer elemanların montaj sırası hesaba katılmaz. Çapı
   oturma çapına eşit olan bir kademe montaja engel sayılmaz.
 - Profil çiziminde dişli taksimat çapıyla, kasnak kendi çapıyla, kaplin ise sembolik yükseklikle çizilir.
+  Bilyalı rulman daireyle, makaralı rulman dikdörtgenle gösterilir.
 
 ---
 
@@ -435,6 +491,8 @@ Hesap adımları terminal raporuyla aynı fonksiyonlardan, tablolar sonuç
 nesnelerinden gelir; PDF modülü hesap yapmaz. Kapakta genel sonuç ve uyarı
 sayısı, özet bölümünde uyarı listesi ve YETERSİZ gerekçeleri bulunur. matplotlib
 ile gelen DejaVuSans, DejaVuSans-Bold ve DejaVuSansMono fontları gömülür.
+Bölümler sayfada 60 mm'den az yer kaldıysa yeni sayfada başlar; hesap satırları yalnız bir
+büyüklüğün ilk satırında bölünür.
 
 ### Bilinen durum
 
@@ -578,6 +636,8 @@ Kapatmak için açılan komut penceresini kapatın.
   "Rijitlik" sekmesi görünür. Kütleler girilmeden diğer sonuçlar gösterilir ve genel
   sonuca "rijitlik hesaplanmadı" yazılır; bu durumda kaydedilen dosyada rijitlik ayarları olmaz.
   "Kayma etkisini hesaba kat" anahtarı açık gelir; dosyaya yalnız kapatılırsa yazılır.
+- **Serbest yatağın rulmanı:** "Rulman ve feder" sekmesinden seçilir: bilyalı ya da silindirik
+  makaralı (NU). Dosyaya yalnız makaralıysa yazılır.
 - **Burulma türü:** "Malzeme ve yüzey" sekmesinden seçilir: sabit, dur-kalk, ters dönen ya da
   özel oran. Dosyaya yalnız sabit değilse yazılır.
 - **PDF ve STEP:** Düğmeyle üretilir, sonra indirilir. "PDF + STEP üret" önce

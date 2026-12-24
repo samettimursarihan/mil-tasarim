@@ -128,6 +128,7 @@ def build_diagram_figure(inp: ShaftInput, res: ShaftResult):
         for case, style in zip(res.cases[1:], ("--", ":")):
             ax_m.plot(x, case.distributions.moment_resultant, color=COLOR_RES, lw=lw, ls=style,
                       label=f"M bileşke, {ratio_label(case.ratio)}")
+        ax_m.margins(y=0.13)         # M_max yazısı üstteki açıklama satırına değmesin
     ax_m.set_ylabel("Eğilme momenti [N·m]")
     ax_m.set_title("Eğilme momenti diyagramı", loc="left", fontsize=11)
     xm = res.max_moment_x * MM

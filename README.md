@@ -2,22 +2,28 @@
 
 [![Testler](https://github.com/samettimursarihan/mil-tasarim/actions/workflows/testler.yml/badge.svg)](https://github.com/samettimursarihan/mil-tasarim/actions/workflows/testler.yml)
 
-Bir düz dişli ve bir kaplin taşıyan, iki yataklı kademeli milleri boyutlandıran
-Python programı. Statik ve yorulma hesabını yapar, rulman ve feder seçer, montajı
-kontrol eder, sehim ve kritik devri hesaplar; sonucu adım adım gösterir, PDF rapor ve STEP modeli üretir.
+Üzerinde iki eleman (düz ya da helis dişli, kasnak, kaplin) taşıyan, iki yataklı kademeli
+milleri boyutlandıran Python programı. Statik ve yorulma hesabını yapar, rulman ve feder seçer,
+montajı kontrol eder, sehim ve kritik devri hesaplar; sonucu adım adım gösterir, PDF rapor ve
+STEP modeli üretir.
 
-![Arayüz: girdiler solda, genel sonuç ve kritik kesit tablosu sağda](docs/arayuz_ozet.png)
+![Arayüz, iki helis dişlili ara mil: girdiler solda; genel sonuç, kuvvetler ve kritik kesit tablosu sağda](docs/arayuz_ozet.png)
 
 > **Uyarı:** Eğitim amaçlıdır; gerçek tasarımda yetkili mühendis kontrolü gerekir.
 
 ## Özellikler
 
-- **Statik hesap:** yatak tepkileri, kesme, moment ve tork diyagramları, von Mises'e göre minimum çap
+- **Yükler:** iki eleman (her biri düz ya da helis dişli, kasnak veya kaplin) ve ek kuvvetler; kavrama
+  yeri, kayış yönü, dönüş yönü ve güç girişi seçilir, kuvvet şeması çizilir
+- **Statik hesap:** iki düzlemde yatak tepkileri; kesme, moment, tork ve eksenel kuvvet diyagramları;
+  von Mises'e göre minimum çap
 - **Yorulma:** kritik kesitlerde Smith diyagramıyla emniyet katsayısı ve gerekli çap; sabit,
   dur-kalk ya da ters dönen burulma
-- **Rulman seçimi:** hedef ömre göre katalogdan sabit bilyalı rulman, statik emniyet kontrolü
+- **Rulman seçimi:** hedef ömre ve statik emniyete göre katalogdan sabit bilyalı rulman; eksenel kuvveti
+  sabit yatak alır. Serbest yatakta istenirse silindirik makaralı rulman (NU)
 - **Feder seçimi:** standart kesit ve boy, ezilme ve kesme kontrolü
 - **Montaj ve çakışma kontrolü:** her parçanın hangi uçtan takılabildiği
+- **Omuz kontrolü:** eksenel kuvvetin dayandığı yüzde omuz var mı, arada ne kadar boşluk var
 - **Rijitlik (isteğe bağlı):** kayma etkisi dahil sehim ve eğim, ilk üç kritik devir, burulma açısı
 - **Çıktılar:** adım adım hesap, grafikler, PDF hesap raporu, STEP katı modeli
 - **İki kullanım yolu:** tarayıcıda Türkçe arayüz ya da komut satırı
@@ -53,6 +59,8 @@ python -m shaft_sizing examples/tasarim_rijitlik.yaml --pdf --step
 
 ## Örnek sonuç
 
+### Düz dişli ve kaplin
+
 [examples/tasarim_rijitlik.yaml](examples/tasarim_rijitlik.yaml): 5 kW, 1000 d/dk,
 St 50 çeliği (Re = 295 MPa), hedef emniyet katsayısı 2, hedef rulman ömrü 20.000
 saat, 2,0 kg dişli ve 1,5 kg kaplin.
@@ -71,13 +79,30 @@ saat, 2,0 kg dişli ve 1,5 kg kaplin.
 
 Üretilen dosyalar: [PDF rapor](docs/ornek_rapor.pdf) · [STEP modeli](docs/ornek_mil.step)
 
-### Rijitlik sekmesi
-
 ![Rijitlik sekmesi: karar, özet tablo, kritik devirler ve sehim eğrisi](docs/arayuz_rijitlik.png)
 
-### Grafikler
+### İki helis dişlili ara mil
 
-![Kesme, moment ve tork diyagramları, mil profili ve Smith diyagramı](docs/arayuz_grafikler.png)
+[examples/ara_mil.yaml](examples/ara_mil.yaml): 5,5 kW, 400 d/dk, Re = 335 MPa, hedef emniyet
+katsayısı 2, hedef rulman ömrü 20.000 saat. Güç 1. dişliden girer, 2. dişliden çıkar; helis açıları 12°.
+
+![Kuvvet şeması: iki dişliye etkiyen Ft, Fr ve Fa, mile sol uçtan bakış](docs/ara_mil_kuvvetler.png)
+
+| Büyüklük | Sonuç |
+|---|---|
+| Yatak tepkileri (A / B) | 1983,0 N / 3030,6 N; sabit yatak A ayrıca 465,2 N eksenel |
+| Statik hesapla minimum çap | 23,37 mm |
+| En düşük yorulma emniyet katsayısı | 3,190 (2. dişli feder yuvası, Ø35) |
+| Rulmanlar (A / B) | 6206 / 6306, hesaplanan ömür 44.703 / 38.822 saat |
+| Federler | iki dişlide de 10×8×40 mm, form A |
+| En büyük sehim | 39,81 µm (yataklar arası), sınır 100 µm |
+| Birinci kritik devir | 36.286 d/dk, n/n_kr = 0,0110 |
+| Omuz kontrolü | **Not:** 1. dişlinin solunda, 2. dişlinin sağında ve A yatağının solunda omuz yok |
+| Genel sonuç | **UYGUN** (1 uyarı, 2 not) |
+
+Serbest yatak makaralı seçilirse B yatağı 6306 yerine NU 206 olur.
+
+![Ara milin kuvvet şeması; kesme, moment, tork ve eksenel kuvvet diyagramları; mil profili, Smith diyagramı ve sehim eğrileri](docs/arayuz_grafikler.png)
 
 <details>
 <summary>Diğer ekran görüntüleri</summary>
@@ -159,7 +184,12 @@ teorisi l/d = 3 için sehmi %19 düşük, kritik devri %11 yüksek verir.
   önceden belirlenmiş beklenen değerlerle %0,1 bağıl toleransla karşılaştırılır.
 - Sehim ve kritik devir, düz mil için kitap formülleriyle ayrıca karşılaştırılır;
   eleman boyu yarıya indirildiğinde sonuç %0,01'den az değişir.
-- Kuvvet ve moment dengesi iki düzlemde ayrıca denetlenir.
+- Kuvvet ve moment dengesi iki düzlemde ayrıca denetlenir. Mil aynalanınca ya da uçtan uca
+  çevrilince sonuçlar da aynı biçimde değişir; yükler ayrı ayrı çözülüp toplanınca aynı sonuç çıkar.
+- Rapordaki sayısal hesap satırları ayrıştırılıp yeniden hesaplanır; fark, yazılan sayıların
+  yuvarlanmasını aşamaz. Sonuç tabloları hücre hücre denetlenir.
+- Grafiklerdeki okların yönü hesaplanan kuvvetlerle karşılaştırılır, yazıların üst üste binmediği
+  denetlenir.
 - STEP modelinin hacmi analitik hesapla karşılaştırılır; dosya yeniden okunarak kontrol edilir.
 - Hatalı girdi, YETERSİZ sonuç, PDF içeriği ve arayüz davranışı da test edilir.
 - Testler her yüklemede GitHub Actions ile çalışır (Python 3.13, Ubuntu).
@@ -175,7 +205,8 @@ devri için yapılmıştır; kademeli mil, eğim ve gerilmeler için yapılmamı
 ## Sınırlar
 
 **Hesap**
-- Eksenel yük hesaplanmaz.
+- Milde tam iki eleman vardır; öbür yükler ek kuvvet olarak girilir.
+- Burkulma kontrol edilmez, eksenel kuvvetin sehme etkisi hesaba katılmaz.
 - Burulma türü seçilmezse burulma sabit kabul edilir. Değişken burulmada eğilme ve burulma
   genliklerinin aynı anda etkidiği, çevrim sayısının sınırsız olduğu varsayılır.
 - Yorulmada tek βk hem eğilme hem burulma genliğine uygulanır.
@@ -183,9 +214,11 @@ devri için yapılmıştır; kademeli mil, eğim ve gerilmeler için yapılmamı
   gerçek kritik devir hesaplanandan düşük, gerçek sehim daha büyüktür.
 - Kritik devirde jiroskopik etki yoktur ve yalnız ilk üç mod kontrol edilir.
 - Feder yuvası ve göbeklerin rijitliğe etkisi ihmal edilir.
-- Tek düz dişli desteklenir.
-- Kaplinin yalnızca tork ilettiği kabul edilir; ağırlıklar ihmal edilir.
-- Rulmanların eksenel tespiti ve geçme toleransları kontrol edilmez.
+- Kaplinin yalnızca tork ilettiği kabul edilir. Ağırlıklar ihmal edilir; önemliyse ek kuvvet olarak
+  girilebilir.
+- Makaralı rulman yalnız NU tipidir ve yalnız serbest yatakta kullanılır.
+- Omuz kontrolü yalnız kademe çaplarına bakar; omuz yüksekliği, segman ve somun hesaplanmaz.
+  Geçme toleransları kontrol edilmez.
 - βk değerlerini kullanıcı girer; program yuvarlatmadan βk hesaplamaz.
 
 **Arayüz**
@@ -207,16 +240,20 @@ Formüller, girdi alanları, kontroller ve tüm varsayımlar:
 
 ## English summary
 
-A Python tool for sizing two-bearing stepped shafts that carry one spur gear and
-one coupling. It covers static (von Mises) and fatigue (Smith diagram) checks with
-constant, pulsating or reversing torque, deep groove ball bearing and parallel key
-selection, assembly checks, and optional stiffness checks (deflection, slope, first three
-critical speeds, twist) using Timoshenko beam elements. For plain shafts with l/d from 3 to 10,
-the results agree with a separate 3D linear elasticity calculation within 1% for deflection
-and 0.5% for the first critical speed. The tool has a Streamlit interface and a command line,
-and exports a PDF calculation report and a STEP model. The interface and reports are in
-Turkish. Bearings are treated as rigid, gyroscopic effects are ignored, and axial loads are
-not covered. For educational use only: real designs must be checked by a qualified engineer.
+A Python tool for sizing two-bearing stepped shafts that carry exactly two elements (spur or
+helical gears, belt pulleys, couplings) plus optional extra forces. It resolves the loads in two
+planes, including the axial force and its moment, and covers static (von Mises) and fatigue
+(Smith diagram) checks with constant, pulsating or reversing torque. It selects deep groove
+ball bearings (optionally an NU cylindrical roller bearing at the floating end) and parallel keys,
+checks assembly and whether each axial force has a shaft shoulder to rest on, and optionally
+checks stiffness (deflection, slope, first three critical speeds, twist) using Timoshenko beam
+elements. For plain shafts with l/d from 3 to 10, the results agree with a separate 3D linear
+elasticity calculation within 1% for deflection and 0.5% for the first critical speed. The tool
+has a Streamlit interface and a command line, and exports a PDF calculation report and a STEP
+model. The interface and reports are in Turkish. Bearings are treated as rigid; gyroscopic
+effects, buckling and the effect of the axial force on deflection are ignored; shoulder height,
+retaining rings and nuts are not sized. For educational use only: real designs must be checked by
+a qualified engineer.
 Developed with the help of AI (Claude).
 
 ## Hazırlayan ve lisans

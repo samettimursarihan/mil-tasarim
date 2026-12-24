@@ -152,6 +152,19 @@ def test_labels_do_not_overlap(name):
     plt.close("all")
 
 
+@pytest.mark.parametrize("ratio", [1, -1])
+@pytest.mark.parametrize("name", [*NEW_EXAMPLES, "helis", "zor"])
+def test_largest_moment_label_stays_below_the_legend(name, ratio):
+    a = run(name, ratio)
+    fig = build_diagram_figure(a.inp, a.res)
+    fig.canvas.draw()
+    ax = fig.axes[1]
+    label, = (t for t in ax.texts if t.get_text().startswith("M_max = "))
+    assert label.get_window_extent().y1 <= ax.get_window_extent().y1
+    assert crossing([label, *ax.get_legend().get_texts()]) == []
+    plt.close(fig)
+
+
 def test_only_crowded_labels_move():
     """Çakışma yoksa bütün adlar tek satırdadır; çakışınca önce verilen ad (eleman) eksene yakın kalır."""
     def heights(data):
