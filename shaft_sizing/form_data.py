@@ -15,12 +15,13 @@ from typing import Any
 
 import yaml
 
+from .elements import KIND_NAMES, names_for_kinds
 from .fatigue import TORSION_TYPES
 from .fatigue_tables import SURFACE_NAMES, normalize_surface
-from .input_loader import MASS_FIELDS, InputError, parse_input
+from .input_loader import BEARING_NAMES, MASS_FIELDS, MASS_LIST, InputError, parse_input
 
 MAX_YAML_BYTES = 1024 * 1024
-KEY_LOCATIONS = ("gear", "coupling")
+KEY_LOCATIONS = ("gear", "coupling")     # formda 1. ve 2. elemanın feder alanlarının ön eki
 KEY_FORMS = ("A", "B")
 CUSTOM_TORSION = "Özel oran"
 TORSION_CHOICES = (*TORSION_TYPES, CUSTOM_TORSION)
@@ -31,12 +32,24 @@ BASE_FIELDS: dict[str, tuple[str, str]] = {
     "speed_rpm": ("speed_rpm", "Devir"),
     "bearing_a_mm": ("bearings.a_mm", "A yatağı konumu"),
     "bearing_b_mm": ("bearings.b_mm", "B yatağı konumu"),
-    "gear_x_mm": ("gear.x_mm", "Dişli konumu"),
-    "pitch_diameter_mm": ("gear.pitch_diameter_mm", "Taksimat çapı"),
-    "pressure_angle_deg": ("gear.pressure_angle_deg", "Kavrama açısı"),
-    "coupling_x_mm": ("coupling.x_mm", "Kaplin konumu"),
     "yield_strength_mpa": ("material.yield_strength_mpa", "Akma dayanımı Re"),
     "safety_factor": ("safety_factor", "Emniyet katsayısı S"),
+}
+# Seçim listeleri: formdaki yazı → dosyadaki değer
+KIND_CHOICES: dict[str, str] = {name: kind for kind, name in KIND_NAMES.items()}
+POWER_CHOICES: dict[str, int] = {"1. eleman": 1, "2. eleman": 2}
+ROTATION_CHOICES: dict[str, str] = {"Saat yönü": "cw", "Saat yönünün tersi": "ccw"}
+HAND_CHOICES: dict[str, str] = {"Sağ": "right", "Sol": "left"}
+DEFAULT_KINDS = ("gear", "coupling")
+DEFAULT_OPTIONS = {"rotation": "cw", "power_input": 2}
+# tür → dosyadaki alan → (hata mesajındaki ad, varsayılan); varsayılanı None olan alan zorunludur
+ELEMENT_FIELDS: dict[str, dict[str, tuple[str, float | None]]] = {
+    "gear": {"x_mm": ("konumu", None), "pitch_diameter_mm": ("Taksimat çapı", None),
+             "pressure_angle_deg": ("Kavrama açısı", None), "helix_angle_deg": ("Helis açısı", 0.0),
+             "mesh_angle_deg": ("Kavrama yeri", 0.0)},
+    "pulley": {"x_mm": ("konumu", None), "diameter_mm": ("Kasnak çapı", None),
+               "force_factor": ("Mil kuvveti katsayısı k", None), "pull_angle_deg": ("Kayışın çekme yönü", 0.0)},
+    "coupling": {"x_mm": ("konumu", None)},
 }
 FATIGUE_FIELDS: dict[str, str] = {
     "fatigue_strength_mpa": "Sürekli mukavemet σ_eD",
@@ -50,10 +63,9 @@ KEY_FIELDS: dict[str, str] = {
     "p_hub_allow_mpa": "p_göbek",
     "tau_allow_mpa": "τ",
 }
-# alan → (hata mesajındaki ad, varsayılan); kütlelerin varsayılanı yoktur
-STIFFNESS_FIELDS: dict[str, tuple[str, float | None]] = {
-    "gear_mass_kg": ("Dişli kütlesi", None),
-    "coupling_mass_kg": ("Kaplin kütlesi", None),
+MASS_SLOTS = tuple(MASS_FIELDS)          # formda 1. ve 2. elemanın kütle alanları; varsayılanları yoktur
+# alan → (hata mesajındaki ad, varsayılan)
+STIFFNESS_FIELDS: dict[str, tuple[str, float]] = {
     "e_gpa": ("Elastisite modülü E", 210.0),
     "g_gpa": ("Kayma modülü G", 81.0),
 }
@@ -64,13 +76,52 @@ STIFFNESS_LIMITS: dict[str, tuple[str, float]] = {
     "critical_low": ("Kritik bölgenin alt sınırı", 0.85),
     "critical_high": ("Kritik bölgenin üst sınırı", 1.25),
 }
-KEY_TITLES = {"gear": "Dişli federi", "coupling": "Kaplin federi"}
 
 # Tablolar: sütun → mesajdaki ad
 STEP_COLUMNS = {"start_mm": "başlangıç", "end_mm": "bitiş", "diameter_mm": "çap"}
 SECTION_COLUMNS = {"name": "ad", "x_mm": "x", "notch": "çentik türü", "beta_k": "βk", "alpha_k": "αk", "eta_k": "ηk"}
 FILLET_COLUMNS = {"x_mm": "x", "r_mm": "r"}
+LOAD_COLUMNS = {"name": "ad", "x_mm": "x", "fy_n": "düşey", "fz_n": "yatay", "fa_n": "eksenel"}
 TEXT_COLUMNS = ("name", "notch")
+
+
+def element_field(slot: int, name: str) -> str:
+    """Elemanın (0 ya da 1) dosyadaki alan adı → formdaki alan adı."""
+    if name == "x_mm":
+        return ("gear_x_mm", "coupling_x_mm")[slot]
+    name = "pulley_diameter_mm" if name == "diameter_mm" else name
+    return name if slot == 0 else f"{name}_2"
+
+
+def form_kinds(form: dict[str, Any]) -> tuple[str, str]:
+    return KIND_CHOICES[form["element1"]], KIND_CHOICES[form["element2"]]
+
+
+def key_titles(names: tuple[str, str]) -> dict[str, str]:
+    """Feder alanlarının ön eki → federin varsayılan adı: 'Dişli federi', '2. kasnak federi'."""
+    return {loc: f"{name} federi" for loc, name in zip(KEY_LOCATIONS, names)}
+
+
+def masses_needed(names: tuple[str, str]) -> str:
+    return f"Rijitlik hesabı için {names[0].lower()} ve {names[1].lower()} kütlesini girin (yoksa 0 yazın)."
+
+
+def change_kinds(old: dict[str, Any], form: dict[str, Any]) -> dict[str, Any]:
+    """Eleman türü değişince yeni form: yazılanlar durur, adı değiştirilmemiş federler yeni türün adını alır."""
+    before, after = (key_titles(names_for_kinds(form_kinds(f))) for f in (old, form))
+    result = dict(form)
+    for loc in KEY_LOCATIONS:
+        if (form[f"{loc}_key_name"] or "").strip() in ("", before[loc]):
+            result[f"{loc}_key_name"] = after[loc]
+    return result
+
+
+def is_positive(value: Any) -> bool:
+    """Alandaki yazı sıfırdan büyük bir sayı mı?"""
+    try:
+        return not is_blank(value) and (parse_number(value, "") if isinstance(value, str) else value) > 0
+    except InputError:
+        return False
 
 
 # --------------------------------------------------------------------------- sayı yazımı
@@ -198,14 +249,56 @@ def _rows(value: Any, columns: dict[str, str]) -> list[dict[str, Any]]:
     return rows
 
 
+def _chosen(value: Any, choices: dict[str, Any]) -> str:
+    """Dosyadaki değerin seçim listesindeki yazısı."""
+    for text, known in choices.items():
+        if type(value) is type(known) and value == known:
+            return text
+    raise _NotRepresentable
+
+
+def _convert_elements(top: dict[str, Any], listed: bool) -> dict[str, Any]:
+    form: dict[str, Any] = {}
+    if listed:
+        items = _list(top["elements"])
+        if len(items) != 2 or not all(isinstance(item, dict) for item in items):
+            raise _NotRepresentable
+        items = [dict(item) for item in items]
+        kinds = tuple(_chosen(item.pop("type", None), KIND_CHOICES) for item in items)
+    else:
+        items = [_dict(top.get(kind), {"x_mm", "pitch_diameter_mm", "pressure_angle_deg"} if kind == "gear"
+                       else {"x_mm"}) for kind in DEFAULT_KINDS]
+        kinds = tuple(KIND_NAMES[kind] for kind in DEFAULT_KINDS)
+    form["element1"], form["element2"] = kinds
+    for slot, item in enumerate(items):
+        own = ELEMENT_FIELDS[KIND_CHOICES[kinds[slot]]]
+        _dict(item, set(own) | ({"hand"} if "helix_angle_deg" in own else set()))
+        for fields in ELEMENT_FIELDS.values():
+            for name, (_, default) in fields.items():
+                form.setdefault(element_field(slot, name), default)
+        for name, (_, default) in own.items():
+            form[element_field(slot, name)] = _number(item.get(name, default))
+        hand = item.get("hand")
+        form[element_field(slot, "hand")] = None if hand is None else _chosen(hand, HAND_CHOICES)
+    form["power_input"] = _chosen(top.get("power_input", 2), POWER_CHOICES)
+    form["rotation"] = _chosen(top.get("rotation", "cw"), ROTATION_CHOICES)
+    form["extra_loads"] = _rows(top.get("extra_loads"), LOAD_COLUMNS)
+    return form
+
+
 def _convert(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise _NotRepresentable
+    listed = "elements" in data
     top = _dict(data, {p.split(".")[0] for p, _ in BASE_FIELDS.values()}
+                | {"elements" if listed else kind for kind in DEFAULT_KINDS}
+                | {"rotation", "power_input", "extra_loads"}
                 | {"fatigue", "bearings_design", "keys", "cad", "stiffness"})
-    form: dict[str, Any] = {}
-    for block in ("bearings", "gear", "coupling", "material"):
-        _dict(top.get(block), {p.split(".")[1] for p, _ in BASE_FIELDS.values() if p.startswith(block + ".")})
+    form = _convert_elements(top, listed)
+    names = names_for_kinds(form_kinds(form))
+    for block, optional in (("bearings", {"locating"}), ("material", set())):
+        _dict(top.get(block), {p.split(".")[1] for p, _ in BASE_FIELDS.values() if p.startswith(block + ".")} | optional)
+    form["locating"] = _chosen((top.get("bearings") or {}).get("locating", "A"), {name: name for name in BEARING_NAMES})
     for field, (path, _) in BASE_FIELDS.items():
         head, _, tail = path.partition(".")
         value = top.get(head)
@@ -238,14 +331,15 @@ def _convert(data: Any) -> dict[str, Any]:
         if not isinstance(item, dict):
             raise _NotRepresentable
         item = _dict(item, {"name", "location", "form", *KEY_FIELDS})
-        location = item.get("location")
-        if location not in KEY_LOCATIONS or location in keys:
+        location = _chosen(item.get("location"), {loc: i + 1 if listed else loc for i, loc in enumerate(KEY_LOCATIONS)})
+        if location in keys:
             raise _NotRepresentable
         keys[location] = item
+    titles = key_titles(names)
     for loc in KEY_LOCATIONS:
         item = keys.get(loc, {})
         form[f"{loc}_key_on"] = loc in keys
-        form[f"{loc}_key_name"] = _text(item.get("name")) if loc in keys else KEY_TITLES[loc]
+        form[f"{loc}_key_name"] = _text(item.get("name")) if loc in keys else titles[loc]
         shape = _text(item.get("form", "A")).upper()
         if shape not in KEY_FORMS:
             raise _NotRepresentable
@@ -263,9 +357,15 @@ def _convert(data: Any) -> dict[str, Any]:
     for field in ("sources", "assumptions"):
         form[field] = "\n".join(_text(v) for v in _list(report.get(field)))
 
-    stiff = _dict(top.get("stiffness"), {*STIFFNESS_FIELDS, "density_kg_m3", "limits", "shear_deformation"})
+    mass_fields = {MASS_LIST} if listed else set(MASS_SLOTS)
+    stiff = _dict(top.get("stiffness"), {*mass_fields, *STIFFNESS_FIELDS, "density_kg_m3", "limits", "shear_deformation"})
     limits = _dict(stiff.get("limits"), set(STIFFNESS_LIMITS))
     form["stiffness_on"] = top.get("stiffness") is not None
+    masses = _list(stiff.get(MASS_LIST)) if listed else [stiff.get(f) for f in MASS_SLOTS]
+    if len(masses) not in (0, 2):
+        raise _NotRepresentable
+    for field, value in zip(MASS_SLOTS, masses or (None, None)):
+        form[field] = _number(value)
     for source, fields in ((stiff, STIFFNESS_FIELDS), (limits, STIFFNESS_LIMITS)):
         for field, (_, default) in fields.items():
             form[field] = _number(source.get(field, default))
@@ -338,15 +438,57 @@ def _lines(text: str) -> list[str]:
 
 def stiffness_pending(form: dict[str, Any]) -> bool:
     """Rijitlik hesabı açık ama kütlelerden biri henüz girilmemiş."""
-    return bool(form["stiffness_on"]) and any(is_blank(form[f]) for f in MASS_FIELDS)
+    return bool(form["stiffness_on"]) and any(is_blank(form[f]) for f in MASS_SLOTS)
+
+
+def _element_items(form: dict[str, Any], names: tuple[str, str]) -> list[dict[str, Any]]:
+    """Elemanların dosyadaki karşılığı. Varsayılanında duran isteğe bağlı alanlar yazılmaz."""
+    kinds = form_kinds(form)
+    items = []
+    for slot, (kind, element) in enumerate(zip(kinds, names)):
+        item: dict[str, Any] = {"type": kind}
+        for name, (label, default) in ELEMENT_FIELDS[kind].items():
+            if name == "x_mm":
+                label = f"{element} {label}"
+            elif kinds[0] == kinds[1]:
+                label = f"{element}, {label[0].lower()}{label[1:]}"
+            value = _required(form[element_field(slot, name)], label)
+            if value != default:
+                item[name] = value
+        if item.get("helix_angle_deg"):
+            hand = form[element_field(slot, "hand")]
+            if is_blank(hand):
+                raise InputError(f"{element}: helis yönü boş. Helis açısı 0'dan büyükse 'Sağ' ya da 'Sol' seçin.")
+            item["hand"] = HAND_CHOICES[hand]
+        items.append(item)
+    return items
 
 
 def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
     """Formu parse_input'a verilecek YAML sözlüğüne çevirir. Boş zorunlu alanda InputError verir.
 
+    Tek düz dişli ve kaplinden oluşan, yeni seçeneklerin hepsi varsayılanında duran tasarım eski biçimde
+    ('gear' ve 'coupling'), öbürleri 'elements' listesiyle yazılır.
     Rijitlik kütleleri eksikse 'stiffness' bloğu yazılmaz (bkz. stiffness_pending)."""
     data: dict[str, Any] = {}
+    names = names_for_kinds(form_kinds(form))
+    extra = [{c: v for c, v in row.items() if v != 0 or c not in ("fy_n", "fz_n", "fa_n")}
+             for row in _table(form["extra_loads"], "Ek kuvvetler", LOAD_COLUMNS, optional=("name", "fy_n", "fz_n", "fa_n"))]
+    options = {"rotation": ROTATION_CHOICES[form["rotation"]], "power_input": POWER_CHOICES[form["power_input"]]}
     for field, (path, label) in BASE_FIELDS.items():
+        if field == "yield_strength_mpa":        # dosyada elemanlar yatakların arkasından gelir
+            items = _element_items(form, names)
+            old = (form_kinds(form) == DEFAULT_KINDS and options == DEFAULT_OPTIONS and form["locating"] == "A"
+                   and not extra and not {"helix_angle_deg", "mesh_angle_deg"} & set(items[0]))
+            if old:
+                data.update({item.pop("type"): item for item in items})
+            else:
+                data.update({k: v for k, v in options.items() if v != DEFAULT_OPTIONS[k]})
+                if form["locating"] != "A":
+                    data["bearings"]["locating"] = form["locating"]
+                data["elements"] = items
+            if extra:
+                data["extra_loads"] = extra
         head, _, tail = path.partition(".")
         value = _required(form[field], label)
         if tail:
@@ -371,12 +513,11 @@ def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
     if form["bearings_on"]:
         data["bearings_design"] = {"life_hours": _required(form["life_hours"], "Hedef rulman ömrü")}
     keys = []
-    for loc in KEY_LOCATIONS:
+    for number, (loc, title) in enumerate(key_titles(names).items(), start=1):
         if form[f"{loc}_key_on"]:
-            title = KEY_TITLES[loc]
             keys.append({
                 "name": (form[f"{loc}_key_name"] or "").strip() or title,
-                "location": loc,
+                "location": loc if old else number,
                 "form": form[f"{loc}_key_form"],
                 **{f: _required(form[f"{loc}_key_{f}"], f"{title}, {label}") for f, label in KEY_FIELDS.items()},
             })
@@ -396,7 +537,9 @@ def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
         data["cad"] = cad
 
     if form["stiffness_on"] and not stiffness_pending(form):
-        block = {f: _required(form[f], label) for f, (label, _) in STIFFNESS_FIELDS.items()}
+        masses = [_required(form[f], f"{name} kütlesi") for f, name in zip(MASS_SLOTS, names)]
+        block: dict[str, Any] = dict(zip(MASS_SLOTS, masses)) if old else {MASS_LIST: masses}
+        block.update({f: _required(form[f], label) for f, (label, _) in STIFFNESS_FIELDS.items()})
         if not is_blank(form["stiffness_density"]):
             block["density_kg_m3"] = _required(form["stiffness_density"], "Yoğunluk")
         if not form["shear_deformation"]:

@@ -65,7 +65,8 @@ def test_looks_grouped(text, expected):
 def test_examples_survive_text_fields(name):
     """YAML → form → alanlardaki metin → YAML: değerler aynı kalır."""
     data = yaml.safe_load((EXAMPLES / f"{name}.yaml").read_text(encoding="utf-8"))
-    data["gear"]["pitch_diameter_mm"], data["speed_rpm"] = 156.3, 1000 / 3
+    gear = data["gear"] if "gear" in data else next(e for e in data["elements"] if e["type"] == "gear")
+    gear["pitch_diameter_mm"], data["speed_rpm"] = 156.3, 1000 / 3
     form = form_from_data(data)
     for field, value in form.items():
         if isinstance(value, float) or value is None:
