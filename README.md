@@ -13,11 +13,12 @@ kontrol eder, sehim ve kritik devri hesaplar; sonucu adım adım gösterir, PDF 
 ## Özellikler
 
 - **Statik hesap:** yatak tepkileri, kesme, moment ve tork diyagramları, von Mises'e göre minimum çap
-- **Yorulma:** kritik kesitlerde Smith diyagramıyla emniyet katsayısı ve gerekli çap
+- **Yorulma:** kritik kesitlerde Smith diyagramıyla emniyet katsayısı ve gerekli çap; sabit,
+  dur-kalk ya da ters dönen burulma
 - **Rulman seçimi:** hedef ömre göre katalogdan sabit bilyalı rulman, statik emniyet kontrolü
 - **Feder seçimi:** standart kesit ve boy, ezilme ve kesme kontrolü
 - **Montaj ve çakışma kontrolü:** her parçanın hangi uçtan takılabildiği
-- **Rijitlik (isteğe bağlı):** sehim ve eğim, ilk üç kritik devir, burulma açısı
+- **Rijitlik (isteğe bağlı):** kayma etkisi dahil sehim ve eğim, ilk üç kritik devir, burulma açısı
 - **Çıktılar:** adım adım hesap, grafikler, PDF hesap raporu, STEP katı modeli
 - **İki kullanım yolu:** tarayıcıda Türkçe arayüz ya da komut satırı
 
@@ -62,8 +63,8 @@ saat, 2,0 kg dişli ve 1,5 kg kaplin.
 | En düşük yorulma emniyet katsayısı | 6,295 (dişli feder yuvası, Ø30) |
 | Rulmanlar (A / B) | 6005 / 6005, hesaplanan ömür 214.103 saat |
 | Dişli federi / kaplin federi | 8×7×22 / 6×6×28 mm, form A |
-| En büyük sehim | 22,40 µm (sağ uç), sınır 100 µm |
-| Birinci kritik devir | 29.729 d/dk, n/n_kr = 0,0336 |
+| En büyük sehim | 22,48 µm (sağ uç), sınır 100 µm |
+| Birinci kritik devir | 29.181 d/dk, n/n_kr = 0,0343 |
 | Burulma | **Uyarı:** ortalama 0,0126, en büyük 0,0256 rad/m (Ø22 kademesi); önerilen sınır 0,005 rad/m |
 | Milin hacmi / kütlesi | 191.154,0 mm³ / 1,5006 kg |
 | Genel sonuç | **UYGUN** (2 uyarı, 4 not) |
@@ -125,8 +126,26 @@ Testlerde izin verilen sınır %1'dir ([tests/test_ders_sorulari.py](tests/test_
 Kaynaklar: Gediktaş ve diğ., *Makina Elemanları Problemleri*; İTÜ Makina Elemanları I
 ve Mekanik Titreşimler sınavları; Mukavemet 2 ders örnekleri.
 
-Yorulma emniyet katsayısı, feder boyu ve eğim bu karşılaştırmada yoktur; onlar
-aşağıdaki testlerle denetlenir.
+Kaynaklar basit kiriş formülünü kullandığı için rijitlik soruları kayma etkisi kapalıyken
+çözülür. Yorulma emniyet katsayısı, feder boyu ve eğim bu karşılaştırmada yoktur; onlar
+aşağıdaki testlerle denetlenir. Değişken burulma için kaynaklarda çözülmüş soru
+bulunamadı; formül bağımsız bir hesapla denetlendi.
+
+### Üç boyutlu hesapla karşılaştırma
+
+Kayma etkisi, ayrı yapılmış bir üç boyutlu doğrusal elastisite hesabıyla karşılaştırıldı:
+düz Ø30 mm mil, ortada 1000 N ve 2 kg, yataklar arası uzaklık l, yatakların dışında 15'er mm uç.
+Hesapta geometri eksenel simetrik, yük birinci harmonik olarak alındı; çözücü bu depoda yoktur.
+
+| l/d | Sehim, kayma kapalı [µm] | Sehim, kayma açık [µm] | Sehim, 3B [µm] | n_kr1, kayma kapalı [d/dk] | n_kr1, kayma açık [d/dk] | n_kr1, 3B [d/dk] |
+|---|---|---|---|---|---|---|
+| 3 | 1,819 | 2,262 | 2,244 | 149.039 | 133.716 | 134.230 |
+| 4 | 4,311 | 4,903 | 4,879 | 95.235 | 89.309 | 89.519 |
+| 6 | 14,551 | 15,438 | 15,402 | 50.167 | 48.699 | 48.753 |
+| 10 | 67,367 | 68,846 | 68,784 | 21.936 | 21.697 | 21.706 |
+
+Kayma etkisi açıkken fark sehimde %1'den, birinci kritik devirde %0,5'ten azdır. Basit kiriş
+teorisi l/d = 3 için sehmi %19 düşük, kritik devri %11 yüksek verir.
 
 ### Testler
 
@@ -143,15 +162,17 @@ aşağıdaki testlerle denetlenir.
 python -m pytest
 ```
 
-Testler hesapların seçilen yönteme uyduğunu gösterir; sonuçlar deneyle ya da
-üç boyutlu sonlu elemanlar analiziyle karşılaştırılmamıştır.
+Testler hesapların seçilen yönteme uyduğunu gösterir; sonuçlar deneyle
+karşılaştırılmamıştır. Üç boyutlu karşılaştırma yalnız düz milin sehmi ve birinci kritik
+devri için yapılmıştır; kademeli mil, eğim ve gerilmeler için yapılmamıştır.
 
 ## Sınırlar
 
 **Hesap**
 - Eksenel yük hesaplanmaz.
-- Burulma sabit kabul edilir. Sık ters dönen ya da dur-kalk çalışan millerde
-  gerçek emniyet hesaplanandan düşüktür.
+- Burulma türü seçilmezse burulma sabit kabul edilir. Değişken burulmada eğilme ve burulma
+  genliklerinin aynı anda etkidiği, çevrim sayısının sınırsız olduğu varsayılır.
+- Yorulmada tek βk hem eğilme hem burulma genliğine uygulanır.
 - Rijitlik hesabında yataklar rijit alınır. Gerçek yataklar esnektir; bu yüzden
   gerçek kritik devir hesaplanandan düşük, gerçek sehim daha büyüktür.
 - Kritik devirde jiroskopik etki yoktur ve yalnız ilk üç mod kontrol edilir.
@@ -181,13 +202,16 @@ Formüller, girdi alanları, kontroller ve tüm varsayımlar:
 ## English summary
 
 A Python tool for sizing two-bearing stepped shafts that carry one spur gear and
-one coupling. It covers static (von Mises) and fatigue (Smith diagram) checks,
-deep groove ball bearing and parallel key selection, assembly checks, and optional
-stiffness checks (deflection, slope, first three critical speeds, twist). It has a
-Streamlit interface and a command line, and exports a PDF calculation report and a
-STEP model. The interface and reports are in Turkish. Bearings are
-treated as rigid, gyroscopic effects are ignored, and axial loads are not covered. For educational use only: real designs must be
-checked by a qualified engineer. Developed with the help of AI (Claude).
+one coupling. It covers static (von Mises) and fatigue (Smith diagram) checks with
+constant, pulsating or reversing torque, deep groove ball bearing and parallel key
+selection, assembly checks, and optional stiffness checks (deflection, slope, first three
+critical speeds, twist) using Timoshenko beam elements. For plain shafts with l/d from 3 to 10,
+the results agree with a separate 3D linear elasticity calculation within 1% for deflection
+and 0.5% for the first critical speed. The tool has a Streamlit interface and a command line,
+and exports a PDF calculation report and a STEP model. The interface and reports are in
+Turkish. Bearings are treated as rigid, gyroscopic effects are ignored, and axial loads are
+not covered. For educational use only: real designs must be checked by a qualified engineer.
+Developed with the help of AI (Claude).
 
 ## Hazırlayan ve lisans
 
