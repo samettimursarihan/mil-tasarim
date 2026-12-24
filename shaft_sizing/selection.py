@@ -104,6 +104,7 @@ def axial_supports(inp: ShaftInput, res: ShaftResult, bearings: list[BearingResu
     Helis dişli kuvvetin yönündeki yüzünden dayanır. Sabit yatağın iç bileziğini mil, kuvvetin geldiği yandaki
     omuzla iter: ΣFx sağa ise bilezik sol yüzünden tutulur.
     """
+    names = element_names(inp)
     hubs = {k.spec.element_index: k.spec.hub_width for k in keys}
     widths = {b.label: b.selected.width for b in bearings if b.selected is not None}
     gears: list[list[tuple[float, float]]] = [[], []]        # her elemanda (r, Fx)
@@ -113,15 +114,17 @@ def axial_supports(inp: ShaftInput, res: ShaftResult, bearings: list[BearingResu
             fx = next(forces).fx if element.kind != "coupling" else 0.0
             gears[i].append((case.ratio, fx))
     rows = [(name, genitive(name), element.x, loads, 1, hubs.get(i))
-            for i, (name, element, loads) in enumerate(zip(element_names(inp), inp.elements, gears))]
+            for i, (name, element, loads) in enumerate(zip(names, inp.elements, gears))]
     rows.append((f"{inp.locating} yatağı", f"{inp.locating} yatağının", inp.locating_x,
                  [(case.ratio, -case.axial_reaction) for case in res.cases], -1, widths.get(inp.locating)))
+    parts = (("A yatağı", inp.bearing_a_x), ("B yatağı", inp.bearing_b_x),
+             *((name.lower(), e.x) for name, e in zip(names, inp.elements)))
     result = []
     for label, owner, x, loads, face, width in rows:
         for direction in dict.fromkeys(1 if fx > 0 else -1 for _, fx in loads if fx):
             ratio, fx = worst([v for v in loads if v[1] * direction > 0], lambda v: abs(v[1]))
             result.append(axial_support(inp.fatigue.steps, x, label, owner, abs(fx), ratio, direction,
-                                        face * direction, width))
+                                        face * direction, width, parts))
     return tuple(result)
 
 

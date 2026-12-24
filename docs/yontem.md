@@ -389,7 +389,9 @@ dayanması gerekir. Eksenel kuvvet varsa program kademe çaplarından omuz olup 
    başka kademe yoksa (mil ucu) omuz yoktur.
 4. Boşluk, omuz ile o yandaki yüz arasındaki uzaklıktır. Yüzün yeri dişlide federdeki göbek
    genişliğinden, yatakta seçilen rulmanın B'sinden bulunur; genişlik belli değilse boşluk yazılmaz.
-   Boşluk varsa araya burç konur ya da kademe sınırı kaydırılır.
+   Boşluk varsa araya burç konur ya da kademe sınırı kaydırılır. Omuzdan önce aynı çapta başka bir
+   parça duruyorsa "arada 2. dişli var" gibi yazılır; kuvvet omza o parçadan geçer, burçlar parçaların
+   arasına konur.
 5. Bütün yük durumlarına bakılır. R < 0'da kuvvet yön değiştirdiği için iki yön de yazılır; her yönde o
    yöndeki en büyük kuvvet verilir.
 

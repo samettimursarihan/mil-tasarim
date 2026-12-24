@@ -104,6 +104,7 @@ class AxialSupport:
     boundary: float              # o yanda çapın değiştiği yer ya da mil ucu [m]
     neighbour: float | None      # o yandaki ilk farklı çap; None: mil ucu
     gap: float | None            # omuz ile yüz arası [m]; omuz yoksa ya da genişlik bilinmiyorsa None
+    between: tuple[str, ...] = ()        # omuzdan önce aynı çapta duran öbür parçalar; kuvvet omza onlardan geçer
 
     @property
     def has_shoulder(self) -> bool:
@@ -111,13 +112,19 @@ class AxialSupport:
 
 
 def axial_support(steps: tuple[ShaftStep, ...], x: float, label: str, owner: str, force: float, ratio: float,
-                  direction: int, side: int, width: float | None) -> AxialSupport:
-    """x: elemanın konumu, width: göbek ya da rulman genişliği (bilinmiyorsa None)."""
+                  direction: int, side: int, width: float | None,
+                  parts: tuple[tuple[str, float], ...] = ()) -> AxialSupport:
+    """x: elemanın konumu, width: göbek ya da rulman genişliği (bilinmiyorsa None), parts: mildeki parçalar."""
     index = seat_step_index(steps, x, label)
     boundary, neighbour = next_diameter(steps, index, side)
     support = AxialSupport(label, owner, force, ratio, direction, side, sorted_steps(steps)[index].diameter,
                            boundary, neighbour, None)
-    if width is None or not support.has_shoulder:
+    if not support.has_shoulder:
+        return support
+    near = sorted((side * (p - x), name) for name, p in parts
+                  if side * (p - x) > GEOM_TOL and side * (boundary - p) > GEOM_TOL)
+    support = replace(support, between=tuple(name for _, name in near))
+    if width is None:
         return support
     return replace(support, gap=max(0.0, round(side * (boundary - x) - width / 2, 9)))
 

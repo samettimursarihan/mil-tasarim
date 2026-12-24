@@ -193,6 +193,7 @@ def _support_text(s: AxialSupport) -> str:
     if s.has_shoulder:
         where = f"omuz x = {num_mm(s.boundary)} mm, Ø{num_mm(s.neighbour)}"
         where += f", boşluk {num_mm(s.gap)} mm" if s.gap is not None else ""
+        where += f"; arada {' ve '.join(s.between)} var" if s.between else ""
     else:
         reason = "mil ucu" if s.neighbour is None else f"yandaki kademe Ø{num_mm(s.neighbour)}"
         where = f"omuz yok ({reason})"

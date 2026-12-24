@@ -6,7 +6,7 @@ import copy
 
 import pytest
 
-from shaft_sizing.assembly import next_diameter
+from shaft_sizing.assembly import axial_support, next_diameter
 from shaft_sizing.models import ShaftStep
 from tests.test_rapor_grafik import report
 from tests.test_yukler import analyze, close, design, run, with_ratio
@@ -115,6 +115,41 @@ def test_gap_needs_a_known_width():
     text = report(a)
     assert "A yatağı, Ø30: 465,15 N sola → sağ yüz, omuz x = 15 mm, Ø35\n" in text
     assert "1. dişli, Ø35: 279,09 N sağa → sağ yüz, omuz x = 85 mm, Ø42, boşluk 2,5 mm\n" in text
+
+
+def one_seat():
+    """İki sol helis dişli ve iki yatak: dişliler aynı Ø35 kademesinde, omuz ikisinin de sağında."""
+    data = with_axial("ara_mil", hand="left")
+    data["fatigue"]["steps"] = [{"start_mm": a, "end_mm": b, "diameter_mm": d}
+                                for a, b, d in ((-12, 15, 30), (15, 168, 35), (168, 180, 42), (180, 212, 30))]
+    data["fatigue"]["sections"] = data["fatigue"]["sections"][:1]
+    return data
+
+
+def test_part_between_the_face_and_the_shoulder():
+    """Omuzdan önce aynı kademede başka parça varsa yazılır: boşluğa tek burç konamaz."""
+    a = analyze(one_seat())
+    assert [s.between for s in a.sres.supports] == [("2. dişli",), (), ()]
+    text = report(a)
+    assert "1. dişli, Ø35: 279,09 N sağa → sağ yüz, omuz x = 168 mm, Ø42, boşluk 85,5 mm; arada 2. dişli var\n" in text
+    assert text.count("arada ") == 1
+    data = one_seat()
+    data.pop("keys")                                             # göbek genişliği bilinmese de yazılır
+    assert "omuz x = 168 mm, Ø42; arada 2. dişli var\n" in report(analyze(data))
+
+
+def test_nearest_part_is_written_first():
+    steps = tuple(ShaftStep(*s) for s in ((0.0, 0.3, 0.03), (0.3, 0.4, 0.04)))
+    parts = (("uzak", 0.25), ("kendisi", 0.1), ("yakın", 0.2), ("omuzdan sonra", 0.35), ("öbür yanda", 0.05))
+    found = axial_support(steps, 0.1, "Dişli", "dişlinin", 100.0, 1.0, 1, 1, 0.02, parts)
+    assert found.between == ("yakın", "uzak") and found.gap == close(0.19)
+    assert axial_support(steps, 0.1, "Dişli", "dişlinin", 100.0, 1.0, -1, -1, 0.02, parts).between == ()   # mil ucu
+
+
+@pytest.mark.parametrize("name, options", [("ara_mil", {}), ("ara_mil", {"hand": "left"}), ("ara_mil", {"ratio": -1}),
+                                           ("ara_mil", {"locating": "B"}), ("helis", {"ratio": -1}), ("helis", {"locating": "B"})])
+def test_nothing_between_in_the_examples(name, options):
+    assert all(s.between == () for s in analyze(with_axial(name, **options)).sres.supports)
 
 
 def test_steps_of_equal_diameter_are_skipped():
