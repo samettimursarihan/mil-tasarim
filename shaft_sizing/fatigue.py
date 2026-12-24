@@ -268,6 +268,10 @@ def coverage_warnings(inp: ShaftInput, res: ShaftResult) -> list[str]:
     ]
     for x, d1, d2 in step_transitions(inp.fatigue.steps):
         checks.append((x, f"Kademe geçişi (x = {mm(x)} mm, Ø{d1 * 1e3:g} → Ø{d2 * 1e3:g} mm)"))
+    if inp.fatigue.torque_ratio != 1.0:     # değişken burulmada moment olmayan kesit de yorulur
+        for name, x in (("Dişli", inp.gear.x), ("Kaplin", inp.coupling.x)):
+            if not any(abs(x - known) <= POSITION_TOL for known, _ in checks):
+                checks.append((x, f"{name} yeri (x = {mm(x)} mm, burulma değişken)"))
     return [f"{text} kritik kesitler listesinde yok." for x, text in checks if not covered(x)]
 
 

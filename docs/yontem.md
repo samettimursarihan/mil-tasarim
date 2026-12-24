@@ -162,7 +162,8 @@ sayılır. İkisi de sıfırsa kesit "YÜKSÜZ" olarak raporlanır ve gerekli ç
 raporun sonunda belirgin bir uyarı çıkar:
 - 1. aşamada bulunan kritik kesit,
 - M_max'ın olduğu kesit,
-- çapın değiştiği her kademe geçişi.
+- çapın değiştiği her kademe geçişi,
+- burulma değişkense (R ≠ 1) dişlinin ve kaplinin konumu; buralarda moment olmasa da yorulma vardır.
 
 Bu durumda genel sonuç "UYGUN (eksik kesit var)" (ya da "YETERSİZ (eksik kesit
 var)") olarak yazılır.

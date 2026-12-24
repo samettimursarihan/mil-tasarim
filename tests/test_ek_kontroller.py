@@ -286,6 +286,24 @@ def test_missing_critical_section_names_the_side():
         assert len(found) == 1 and text in found[0]
 
 
+@pytest.mark.parametrize("ratio, missing", [(1, False), (0, True), (-1, True)])
+def test_torque_only_seat_must_be_checked_with_variable_torsion(ratio, missing):
+    """Kaplinde moment yoktur; sabit burulmada yorulmaz ama değişken burulmada belirleyici olabilir."""
+    data = {**example(), "power_kw": 8.3}
+    del data["keys"]                    # feder tanımlı değilse feder yeri uyarısı da çıkmaz
+    data["fatigue"]["torque_ratio"] = ratio
+    listed = analyze(data)
+    assert listed.fres.coverage_warnings == ()
+    if ratio == -1:
+        assert [s.section.name for s in listed.fres.sections if s.status == "YETERSİZ"] == ["Kaplin feder yuvası"]
+    data["fatigue"]["sections"].remove(section(data, "Kaplin feder yuvası"))
+    a = analyze(data)
+    expected = ["Kaplin yeri (x = 260,0 mm, burulma değişken) kritik kesitler listesinde yok."] if missing else []
+    assert list(a.fres.coverage_warnings) == expected
+    assert a.fres.overall_status == ("UYGUN (eksik kesit var)" if missing else "UYGUN")
+    assert a.overall == a.fres.overall_status
+
+
 # ------------------------------------------------------------------ 12. moment işareti
 
 def test_moment_sign():

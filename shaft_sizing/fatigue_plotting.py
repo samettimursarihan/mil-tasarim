@@ -66,9 +66,13 @@ def _fit_labels_vertically(fig, ax, pad: float = 3.0) -> None:
 
 
 def _separate_labels(fig, ax, gap: float = 2.0) -> None:
-    """Üst üste binen etiketleri alttan başlayarak yukarı kaydırır; en üstteki eksene sığana kadar y'yi büyütür."""
+    """Üst üste binen etiketleri alttan başlayarak yukarı kaydırır.
+
+    En üstteki etiket eksene sığmazsa önce y ekseni biraz büyütülür; yetmezse çubuklar
+    okunmaz hâle gelmesin diye şekil yükseltilir.
+    """
     base = {t: t.xyann for t in ax.texts}
-    for _ in range(20):
+    for i in range(40):
         for t in ax.texts:
             t.xyann = base[t]
         fig.canvas.draw()
@@ -85,8 +89,12 @@ def _separate_labels(fig, ax, gap: float = 2.0) -> None:
             placed.append(box)
         if not placed or max(b.y1 for b in placed) <= ax.get_window_extent().y1:
             return
-        lo, hi = ax.get_ylim()
-        ax.set_ylim(1.1 * lo, 1.1 * hi)
+        if i < 3:
+            lo, hi = ax.get_ylim()
+            ax.set_ylim(1.1 * lo, 1.1 * hi)
+        else:
+            w, h = fig.get_size_inches()
+            fig.set_size_inches(w, h * 1.1)
 
 
 def plot_profile(inp: ShaftInput, fres: FatigueResult, path: str | Path, selection=None,
