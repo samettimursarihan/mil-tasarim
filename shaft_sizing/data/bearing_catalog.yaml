@@ -13,6 +13,6 @@ bearings:
   - {name: "6007", d_mm: 35, D_mm: 62, B_mm: 14, C_kn: 16.8, C0_kn: 10.2}
   - {name: "6207", d_mm: 35, D_mm: 72, B_mm: 17, C_kn: 27.0, C0_kn: 15.3}
   - {name: "6307", d_mm: 35, D_mm: 80, B_mm: 21, C_kn: 35.1, C0_kn: 19.0}
-  - {name: "6008", d_mm: 40, D_mm: 68, B_mm: 15, C_kn: 17.8, C0_kn: 11.6}
+  - {name: "6008", d_mm: 40, D_mm: 68, B_mm: 15, C_kn: 17.8, C0_kn: 11.0}
   - {name: "6208", d_mm: 40, D_mm: 80, B_mm: 18, C_kn: 32.5, C0_kn: 19.0}
   - {name: "6308", d_mm: 40, D_mm: 90, B_mm: 23, C_kn: 42.3, C0_kn: 24.0}

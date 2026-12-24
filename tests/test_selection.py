@@ -10,8 +10,8 @@ from shaft_sizing.calculations import analyze_shaft
 from shaft_sizing.fatigue import analyze_fatigue
 from shaft_sizing.fatigue_report import print_fatigue_report
 from shaft_sizing.input_loader import load_bearing_catalog, load_input, parse_input
-from shaft_sizing.keys import next_standard_length
-from shaft_sizing.models import ShaftStep
+from shaft_sizing.keys import KEY_TABLE, next_standard_length, select_key
+from shaft_sizing.models import KeyInput, ShaftStep
 from shaft_sizing.selection import analyze_selection
 from shaft_sizing.selection_report import print_selection_report
 
@@ -88,6 +88,25 @@ def test_coupling_key(design):
     assert k.l_required * 1e3 == pytest.approx(19.38, rel=REL)
     assert k.length * 1e3 == pytest.approx(28)
     assert k.status == "UYGUN"
+
+
+@pytest.mark.parametrize("size", KEY_TABLE, ids=lambda s: f"{s.b * 1e3:g}x{s.h * 1e3:g}")
+def test_key_table_groove_depths(size):
+    """DIN 6885-1: yuva derinliklerinin toplamı feder yüksekliğinden 0,3 mm fazladır."""
+    assert (size.t1 + size.t2) * 1e3 == pytest.approx(size.h * 1e3 + 0.3, abs=1e-9)
+
+
+def test_key_40_mm_shaft_200_nm():
+    spec = KeyInput("Feder", "gear", hub_width=0.090, form="A", p_shaft_allow=100e6, p_hub_allow=60e6, tau_allow=80e6)
+    k = select_key(spec, 0.060, 200.0, (ShaftStep(0.0, 0.120, 0.040),))
+    assert (k.size.b * 1e3, k.size.h * 1e3, k.size.t2 * 1e3) == pytest.approx((12, 8, 3.3))
+    assert k.length * 1e3 == pytest.approx(63)
+    assert k.status == "UYGUN"
+
+
+def test_catalog_6008_static_load():
+    spec = next(b for b in CATALOG if b.name == "6008")
+    assert (spec.dynamic_load, spec.static_load) == pytest.approx((17800, 11000))
 
 
 def test_actual_key_stresses_within_allowables(design):
