@@ -192,6 +192,43 @@ def test_force_figure_only_for_new_layouts(tmp_path):
     assert all(p.stat().st_size > 10_000 for _, p in new)
 
 
+def many_loads(count):
+    data = design("ara_mil")
+    data["extra_loads"] = [{"name": f"Ağırlık {i}", "x_mm": 3 + 4 * i, "fy_n": -20} for i in range(count)]
+    return analyze(data)
+
+
+@pytest.mark.parametrize("count, notes", [(0, 1), (3, 4), (20, 21), (45, 22)])
+def test_force_figure_with_many_extra_loads(count, notes):
+    """Not satırları şemanın altına sığar, daireler küçülmez, uzun listenin sonu özetlenir."""
+    a = many_loads(count)
+    fig = build_force_figure(a.inp, a.res)
+    fig.canvas.draw()
+    lines = fig.get_supxlabel().split("\n")
+    assert len(lines) == notes and ("… ve 25 ek kuvvet daha" in lines[-1]) == (count == 45)
+    text, title = (t.get_window_extent() for t in (fig._supxlabel, fig._suptitle))
+    panels = [ax.get_window_extent() for ax in fig.axes]
+    assert text.y0 >= 0 and text.y1 <= min(p.y0 for p in panels) and title.y1 <= fig.bbox.y1
+    assert min(p.height for p in panels) / fig.dpi > 4
+
+
+def test_extra_load_names_are_plain_text():
+    """Ek kuvvet yatak adını taşısa da mesnet yerinde kalır; $ işareti formül başlatmaz."""
+    data = design("ara_mil")
+    names = ["Yatak A", "Yatak B", r"$\frac$", "a$b$", "5 $"]
+    data["extra_loads"] = [{"name": n, "x_mm": 20 + 30 * i, "fy_n": -50} for i, n in enumerate(names)]
+    data["fatigue"]["sections"][0]["name"] = r"$\kesit$"
+    a = analyze(data)
+    deflection = build_deflection_figure(a.inp, a.stiff, a.res)[0]
+    supports = [line.get_xdata()[0] for line in deflection.axes[0].lines if line.get_marker() == "^"]
+    assert supports == close([0, 200])
+    forces = build_force_figure(a.inp, a.res)
+    for fig in (deflection, forces, build_diagram_figure(a.inp, a.res), build_profile_figure(a.inp, a.fres, a.sres)[0],
+                build_smith_figure(a.inp, a.fres)[0]):
+        fig.canvas.draw()                                   # formül sayılsaydı çizim hata verirdi
+    assert all(n in forces.get_supxlabel() for n in names)
+
+
 @pytest.mark.parametrize("name, expected", [
     ("ara_mil", {"1. dişli Ø200": 200, "2. dişli Ø75": 75}), ("kasnak_disli", {"Kasnak Ø160": 160, "Dişli Ø80": 80}),
 ])
@@ -302,6 +339,21 @@ def test_deflection_figure_in_two_planes():
     at_end = [y for x, y in zip(left.get_xdata(), left.get_ydata()) if abs(x - peak.x * 1e3) < 1e-9]
     assert (max(at_end) + min(at_end)) / 2 == close(peak.value * scale * 1e3)
     assert "r = −1" in fig.axes[0].get_title(loc="left")
+
+
+@pytest.mark.parametrize("a_mm, b_mm", [(0, 200), (0.3, 200.1)])
+def test_no_moment_no_moment_section(a_mm, b_mm):
+    """Kuvvetler yalnız yatakların üstündeyken moment sıfırdır; M_max kesiti ve moment sınırı aranmaz."""
+    data = design("ara_mil")
+    data.pop("keys")
+    data["elements"] = [{"type": "coupling", "x_mm": 60}, {"type": "coupling", "x_mm": 140}]
+    data["bearings"].update(a_mm=a_mm, b_mm=b_mm)
+    data["extra_loads"] = [{"x_mm": a_mm, "fy_n": -333.3, "fz_n": 77.7}, {"x_mm": b_mm, "fy_n": -333.3, "fa_n": 50}]
+    a = analyze(data)
+    assert a.res.max_moment == 0 and not a.res.distributions.moment_resultant.any()
+    assert not a.fres.coverage_warnings and not any("M_max" in n.text for n in a.notices())
+    assert {c.moment for s in a.fres.sections for side in s.sides for c in side.cases} == {0}
+    assert a.res.reaction_a.resultant == close(math.hypot(333.3, 77.7))
 
 
 @pytest.mark.parametrize("name, ratio", [("tasarim_rijitlik", 0), ("tasarim_rijitlik", -1), ("ara_mil", -0.4), ("kasnak_disli", 0)])

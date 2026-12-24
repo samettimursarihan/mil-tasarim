@@ -35,6 +35,7 @@ from .models import (
 
 POSITION_TOL = 1e-12  # [m] aynı konum kabul edilen fark
 ZERO_REL_TOL = 1e-9   # eksenel kuvvetlerin en büyüğünün bu katından küçük toplam 0 sayılır
+ZERO_MOMENT_TOL = 1e-12       # kuvvet × mil boyunun bu katından küçük moment yuvarlama hatasıdır
 CASE_REL_TOL = 1e-9   # başka bir yük durumu ancak bu kadar daha elverişsizse belirleyici olur
 
 
@@ -196,13 +197,20 @@ def compute_distributions(
     loads_x = axial_loads(forces, xa if locating_x is None else locating_x)
     disc = [xa, xb] + [f.x for f in forces] + [t.x for t in torques]
     xs, sides = build_stations(disc, n_points)
+    moment_y = np.array([moment_at(x, loads_y, s, couples_y) for x, s in zip(xs, sides)])
+    moment_z = np.array([moment_at(x, loads_z, s, couples_z) for x, s in zip(xs, sides)])
+    # Kuvvetler yalnız yatakların üstündeyse kalan moment yuvarlama hatasıdır
+    size = max((math.hypot(f.fy, f.fz) for f in forces), default=0.0) * (max(disc) - min(disc))
+    size = max([size, *(math.hypot(f.my, f.mz) for f in forces)])
+    if np.hypot(moment_y, moment_z).max() <= ZERO_MOMENT_TOL * size:
+        moment_y, moment_z = np.zeros_like(moment_y), np.zeros_like(moment_z)
     return Distributions(
         x=xs,
         side=sides,
         shear_y=np.array([shear_at(x, s, loads_y) for x, s in zip(xs, sides)]),
         shear_z=np.array([shear_at(x, s, loads_z) for x, s in zip(xs, sides)]),
-        moment_y=np.array([moment_at(x, loads_y, s, couples_y) for x, s in zip(xs, sides)]),
-        moment_z=np.array([moment_at(x, loads_z, s, couples_z) for x, s in zip(xs, sides)]),
+        moment_y=moment_y,
+        moment_z=moment_z,
         torque=np.array([torque_at(x, s, torques) for x, s in zip(xs, sides)]),
         axial=np.array([axial_at(x, s, loads_x) for x, s in zip(xs, sides)]),
     )

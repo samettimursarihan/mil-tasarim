@@ -21,6 +21,8 @@ MM = 1e3
 RADIUS = 1.0                 # bütün elemanlar aynı büyüklükte çizilir
 LONGEST, MIN_ARROW = 1.25, 0.35      # en büyük kuvvetin ve okunabilir en kısa okun boyu
 INTO, OUT_OF = "⊗", "⊙"      # sağa (bakandan uzağa), sola (bakana doğru)
+HEIGHT, NOTE_HEIGHT = 6.3, 0.19      # [inç] şemanın yüksekliği ve alttaki bir not satırı
+FREE_NOTES, MAX_NOTES = 3, 20        # yüksekliği artırmadan sığan ve en çok yazılan ek kuvvet
 
 
 def _point(angle: float, radius: float) -> tuple[float, float]:
@@ -88,8 +90,11 @@ def _draw_pulley(ax, e: ElementInput, f: PointForce, belt: float, scale: float) 
 
 def build_force_figure(inp: ShaftInput, res: ShaftResult):
     """Her eleman için bir daire; kuvvetler tam tork içindir."""
-    fig, axes = plt.subplots(1, 2, figsize=(11, 6.3))
-    fig.subplots_adjust(left=0.02, right=0.98, top=0.84, bottom=0.07 + 0.03 * len(inp.extra_loads), wspace=0.05)
+    lines = min(len(inp.extra_loads), MAX_NOTES + 1)
+    height = HEIGHT + NOTE_HEIGHT * max(lines - FREE_NOTES, 0)      # daireler küçülmesin
+    fig, axes = plt.subplots(1, 2, figsize=(11, height))
+    fig.subplots_adjust(left=0.02, right=0.98, top=1 - 0.16 * HEIGHT / height,
+                        bottom=(0.07 * HEIGHT + NOTE_HEIGHT * lines) / height, wspace=0.05)
     sizes = [max(m.tangential, m.radial, m.belt) for m in res.element_forces]
     scale = LONGEST / max(*sizes, 1e-12)
     loads = iter(res.forces)
@@ -120,17 +125,20 @@ def build_force_figure(inp: ShaftInput, res: ShaftResult):
                     rotation={90: -90, 270: 90}.get(angle, 0))
         ax.axis("off")
     turning = "saat yönünde" if inp.rotation == 1 else "saat yönünün tersine"
-    fig.suptitle(f"Kuvvet şeması  ·  mile sol uçtan bakış, mil {turning} döner", color=TEXT, fontsize=12, x=0.01, y=0.985,
-                 ha="left")
+    fig.suptitle(f"Kuvvet şeması  ·  mile sol uçtan bakış, mil {turning} döner", color=TEXT, fontsize=12, x=0.01,
+                 y=1 - 0.015 * HEIGHT / height, ha="left")
     notes = [f"{INTO} sağa (bakandan uzağa), {OUT_OF} sola (bakana doğru). Kuvvetler tam tork içindir."]
-    for f in loads:
+    extra = list(loads)
+    for f in extra[:MAX_NOTES]:
         parts = []
         if f.fy or f.fz:
             parts.append(f"{fmt(math.hypot(f.fy, f.fz), 0)} N, {angle_text(f.fy, f.fz)}")
         if f.fx:
             parts.append(f"eksenel {fmt(abs(f.fx), 0)} N, {axial_text(f.fx)}")
         notes.append(f"Ek kuvvet, {f.label}: x = {num(round(f.x * MM, 6))} mm, {'; '.join(parts)}")
-    fig.supxlabel("\n".join(notes), fontsize=9, color=TEXT_2, y=0.012)
+    if len(extra) > MAX_NOTES:
+        notes.append(f"… ve {len(extra) - MAX_NOTES} ek kuvvet daha; hepsi raporun girdilerinde yazılıdır.")
+    fig.supxlabel("\n".join(notes), fontsize=9, color=TEXT_2, y=0.012 * HEIGHT / height)
     return fig
 
 

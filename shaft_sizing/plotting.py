@@ -13,6 +13,7 @@ from .elements import element_names  # noqa: E402
 from .models import ShaftInput, ShaftResult  # noqa: E402
 
 MM = 1e3
+plt.rcParams["text.parse_math"] = False      # adlardaki $ işareti formül başlangıcı sayılmasın
 
 # Doğrulanmış kategorik palet (açık zemin), sabit sıra.
 COLOR_Y = "#257de0"      # düşey düzlem

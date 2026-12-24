@@ -154,6 +154,13 @@ class Form:
         for field in fields:
             self.values[field] = self.base[field]
 
+    def keep_last(self, field: str) -> None:
+        """Yazılan bir değer yüzünden gizlenen alan: son seçim, alan geri geldiğinde de durur."""
+        key = f"{field}_{self.rev}"
+        if key in STATE:             # alan bir önceki çizimde ekrandaydı
+            self.base[field] = STATE[key]
+        self.values[field] = self.base[field]
+
     def number(self, box, field: str, label: str, disabled: bool = False) -> None:
         """Metin alanı: tarayıcının sayı alanı virgülü dile göre yutuyor. Yazılanı fd.form_to_data okur."""
         base = self.shown(self.base[field])
@@ -222,6 +229,8 @@ def render_element(f: Form, slot: int, kind: str, name: str) -> None:
         if fd.is_positive(helix):
             f.select(b, fd.element_field(slot, "hand"), "Helis yönü", list(fd.HAND_CHOICES))
             st.caption("Helis dişlide kavrama açısı normal kesittedir (α_n).")
+        else:
+            f.keep_last(fd.element_field(slot, "hand"))
     elif kind == "pulley":
         number(b, "diameter_mm", "Kasnak çapı [mm]")
         number(a, "force_factor", "Mil kuvveti katsayısı k")
@@ -459,8 +468,8 @@ def render_files(result: dict[str, Any]) -> None:
 
 
 def plain(text: str) -> str:
-    """'2. dişli …' ile başlayan metin sıra numaralı liste sayılmasın."""
-    return re.sub(r"^(\d+)\.", r"\1\\.", text)
+    """Biçimsiz metin: '2. dişli …' liste, addaki $ ya da * işareti formül ya da vurgu sayılmasın."""
+    return re.sub(r"^(\d+)\.", r"\1\\.", re.sub(r"([\\`*$~\[\]])", r"\\\1", text))
 
 
 def report_text(print_function, *args, **kwargs) -> str:

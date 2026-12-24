@@ -86,8 +86,7 @@ def build_deflection_figure(inp: ShaftInput, r: StiffnessResult, res: ShaftResul
         ax_s.fill_between(xs, ys - half, ys + half, color=FILL, zorder=1)
         ax_s.plot(np.r_[xs, xs[::-1], xs[0]], np.r_[ys - half, (ys + half)[::-1], ys[0] - half],
                   color=COLOR_Y, lw=1.4, zorder=3)
-    for name in ("Yatak A", "Yatak B"):
-        xb = dict(marks)[name]
+    for xb in (inp.bearing_a_x, inp.bearing_b_x):
         d = next(s.diameter for s in steps if s.start - 1e-9 <= xb <= s.end + 1e-9)
         ax_s.plot([xb * MM], [(-1 if two else 1) * (d * MM / 2 + 3)], marker="^", ms=11, color=TEXT_2, zorder=4)
     reach = d_max * MM / 2

@@ -302,7 +302,7 @@ def _case_loads(res: ShaftResult, case: LoadCase, inp: ShaftInput, x: float, sid
     loads_z = [(f.x, f.fz) for f in case.forces] + [(xa, case.reaction_a.rz), (xb, case.reaction_b.rz)]
     m = math.hypot(moment_at(x, loads_y, side, [(f.x, f.my) for f in case.forces]),
                    moment_at(x, loads_z, side, [(f.x, f.mz) for f in case.forces]))
-    return SectionCase(case.ratio, zero_if_negligible(m, res.max_moment),
+    return SectionCase(case.ratio, zero_if_negligible(m, res.max_moment) if res.max_moment else 0.0,
                        zero_if_negligible(torque_at(x, side, case.torques), res.torque),
                        axial_at(x, side, axial_loads(case.forces, case.locating_x)))
 
@@ -335,8 +335,9 @@ def coverage_checks(inp: ShaftInput, res: ShaftResult) -> list[tuple[float, str]
     side = {-1: "⁻", 1: "⁺"}.get(res.critical.side, "")
     checks = [
         (res.critical.x, f"1. aşamada bulunan kritik kesit (x = {mm(res.critical.x)}{side} mm)"),
-        (res.max_moment_x, f"M_max kesiti (x = {mm(res.max_moment_x)} mm)"),
     ]
+    if res.max_moment:               # yalnız tork ya da eksenel kuvvet varsa M_max kesiti yoktur
+        checks.append((res.max_moment_x, f"M_max kesiti (x = {mm(res.max_moment_x)} mm)"))
     for x, d1, d2 in step_transitions(inp.fatigue.steps):
         checks.append((x, f"Kademe geçişi (x = {mm(x)} mm, Ø{d1 * 1e3:g} → Ø{d2 * 1e3:g} mm)"))
     if inp.fatigue.torque_ratio != 1.0:     # değişken burulmada moment olmayan kesit de yorulur

@@ -721,6 +721,35 @@ def test_helix_and_direction_fields(quick, at, downloads):
     assert data["elements"][0]["mesh_angle_deg"] == 90 and data["elements"][0]["hand"] == "right"
 
 
+def test_helix_direction_is_remembered(quick, at):
+    """β silinip yeniden yazılınca dosyadaki değil, son seçilen helis yönü gelir."""
+    at.selectbox(key="example").set_value("ara_mil").run()
+    assert value(at, "hand") == "Sağ"
+    widget(at.selectbox, "hand").set_value("Sol")
+    at.run()
+    axial = analysis(at).res.forces[0].fx
+    for hidden in ("", "0", "x"):
+        type_in(at, "helix_angle_deg", hidden)
+        type_in(at, "power_kw", "2")                        # alan gizliyken başka bir alan da değişsin
+        type_in(at, "power_kw", "3")
+        assert labels(at).count("Helis yönü") == 1          # öbür dişlininki
+        type_in(at, "helix_angle_deg", "12")
+        assert value(at, "hand") == "Sol", hidden
+        assert analysis(at).res.forces[0].fx / axial > 0
+    at.selectbox(key="example").set_value("tasarim_rijitlik").run()
+    at.selectbox(key="example").set_value("ara_mil").run()
+    assert value(at, "hand") == "Sağ"                       # yeniden açılan dosyanın kendi değeri
+
+
+def test_user_names_are_not_markdown(quick, at):
+    at.selectbox(key="example").set_value("tasarim_rijitlik").run()
+    table = widget(at.data_editor, "sections")
+    row = analysis(at).fres.sections.index(min(analysis(at).fres.sections, key=lambda s: s.governing.safety))
+    at.session_state[table.key] = {"edited_rows": {row: {"name": "2. *yuva* $a$"}}, "added_rows": [], "deleted_rows": []}
+    at.run()
+    assert any(c.value.startswith(r"2\. \*yuva\* \$a\$, x = ") for c in at.caption)
+
+
 def test_extra_load_rows(quick, at, downloads):
     at.selectbox(key="example").set_value("tasarim_rijitlik").run()
     before = snapshot(at)
