@@ -405,18 +405,20 @@ def _convert(data: Any) -> dict[str, Any]:
         for field in KEY_FIELDS:
             form[f"{loc}_key_{field}"] = _number(item.get(field))
 
+    mass_fields = {MASS_LIST} if listed else set(MASS_SLOTS)
+    stiff = _dict(top.get("stiffness"), {*mass_fields, *STIFFNESS_FIELDS, "density_kg_m3", "limits", "shear_deformation"})
+    form["stiffness_density"] = _number(stiff.get("density_kg_m3"))
     cad = _dict(top.get("cad"), {"fillets", "chamfer_mm", "density_kg_m3", "report"})
     report = _dict(cad.get("report"), {"project", "author", "sources", "assumptions"})
     form["geometry_on"] = top.get("cad") is not None and (bool(set(cad) - {"report"}) or not report)
     form["fillets"] = _rows(cad.get("fillets"), FILLET_COLUMNS)
     form["chamfer_mm"] = _number(cad.get("chamfer_mm", 0))
-    form["density_kg_m3"] = _number(cad.get("density_kg_m3", 7850))
+    form["density_kg_m3"] = _number(cad.get("density_kg_m3", 7850 if form["stiffness_density"] is None
+                                            else form["stiffness_density"]))
     form["project"], form["author"] = _text(report.get("project")), _text(report.get("author"))
     for field in ("sources", "assumptions"):
         form[field] = "\n".join(_text(v) for v in _list(report.get(field)))
 
-    mass_fields = {MASS_LIST} if listed else set(MASS_SLOTS)
-    stiff = _dict(top.get("stiffness"), {*mass_fields, *STIFFNESS_FIELDS, "density_kg_m3", "limits", "shear_deformation"})
     limits = _dict(stiff.get("limits"), set(STIFFNESS_LIMITS))
     form["stiffness_on"] = top.get("stiffness") is not None
     masses = _list(stiff.get(MASS_LIST)) if listed else [stiff.get(f) for f in MASS_SLOTS]
@@ -427,7 +429,6 @@ def _convert(data: Any) -> dict[str, Any]:
     for source, fields in ((stiff, STIFFNESS_FIELDS), (limits, STIFFNESS_LIMITS)):
         for field, (_, default) in fields.items():
             form[field] = _number(source.get(field, default))
-    form["stiffness_density"] = _number(stiff.get("density_kg_m3"))
     form["shear_deformation"] = stiff.get("shear_deformation", True)
     if not isinstance(form["shear_deformation"], bool):
         raise _NotRepresentable

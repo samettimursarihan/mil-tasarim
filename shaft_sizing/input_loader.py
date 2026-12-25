@@ -309,6 +309,8 @@ def parse_input(data: Any, base_dir: str | Path | None = None) -> ShaftInput:
                              "'fatigue' bloğunu ekleyin.")
         cad_density = cad.density if cad is not None and data["cad"].get("density_kg_m3") is not None else None
         stiffness = _parse_stiffness(data["stiffness"], cad_density, listed)
+        if cad is not None and cad_density is None:         # yoğunluk yalnız 'stiffness'ta yazılıysa mil kütlesi de onunla
+            cad = replace(cad, density=stiffness.density)
 
     return ShaftInput(
         power=power_kw * 1e3,

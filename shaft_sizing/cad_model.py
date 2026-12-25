@@ -132,4 +132,6 @@ def create_step_model(inp: ShaftInput, sres: SelectionResult | None, path: str |
     path = Path(path)
     export_step(shape, path)
     volume = shape.val().Volume() * 1e-9
-    return ModelResult(path, volume, volume * cad.density, cad.density, warnings)
+    # 'cad' bloğu yoksa yoğunluk rijitlik hesabınınkidir
+    density = inp.stiffness.density if inp.cad is None and inp.stiffness is not None else cad.density
+    return ModelResult(path, volume, volume * density, density, warnings)

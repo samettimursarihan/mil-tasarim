@@ -4,6 +4,7 @@ import math
 import pytest
 import yaml
 
+from shaft_sizing.cad_model import create_step_model
 from shaft_sizing.form_data import (
     dump_yaml,
     form_from_data,
@@ -12,7 +13,8 @@ from shaft_sizing.form_data import (
     number_text,
     parse_number,
 )
-from shaft_sizing.input_loader import InputError
+from shaft_sizing.input_loader import InputError, parse_input
+from shaft_sizing.pipeline import Analysis
 from tests.test_selection import EXAMPLES
 
 
@@ -120,3 +122,44 @@ def test_wrong_types_are_reported(block, field, value):
     data[block][field] = value
     with pytest.raises(InputError, match=f"{block}.{field}"):
         form_from_data(data)
+
+
+def light(name):
+    """Yoğunluğu yalnız 'stiffness' bloğunda yazılmış tasarım; 'rijitlik-cadsız'da 'cad' bloğu da yok."""
+    data = example("siki_gecme" if name == "siki_gecme" else "tasarim_rijitlik")
+    data["stiffness"]["density_kg_m3"] = 2700
+    if name == "siki_gecme":
+        del data["cad"]["density_kg_m3"]
+    else:
+        del data["cad"]
+    return data
+
+
+@pytest.mark.parametrize("name, speed", [("siki_gecme", 35002.8), ("rijitlik-cadsız", None)])
+def test_density_given_only_for_the_stiffness(name, speed, tmp_path):
+    """Yoğunluk yalnız 'stiffness'ta yazılıysa komut satırı, arayüz ve STEP aynı değeri kullanır."""
+    data = light(name)
+    form = form_from_data(data)
+    assert (form["density_kg_m3"], form["stiffness_density"]) == (2700, 2700)
+    direct, shown = (Analysis(parse_input(d)).run() for d in (data, form_to_data(form)))
+    assert shown.stiff.critical == direct.stiff.critical
+    if speed is not None:
+        assert direct.stiff.critical[0].speed == pytest.approx(speed, rel=1e-3)
+    assert direct.inp.stiffness.density_source == "stiffness bloğundan"
+    pytest.importorskip("cadquery")
+    models = [create_step_model(a.inp, a.sres, tmp_path / "mil.step") for a in (direct, shown)]
+    assert [m.density for m in models] == [2700, 2700] and models[0].mass == pytest.approx(models[1].mass, rel=1e-12)
+    if speed is not None:
+        assert (models[0].volume * 1e9, models[0].mass) == pytest.approx((324239.7, 0.87545), rel=1e-3)
+
+
+def test_cad_density_wins():
+    data = light("siki_gecme")
+    data["cad"]["density_kg_m3"] = 7700
+    form = form_from_data(data)
+    assert (form["density_kg_m3"], form["stiffness_density"]) == (7700, 2700) and form_to_data(form) == data
+    inp = parse_input(data)
+    assert (inp.cad.density, inp.stiffness.density, inp.stiffness.density_source) == (7700, 7700, "cad bloğundan")
+    del data["cad"]["density_kg_m3"], data["stiffness"]["density_kg_m3"]
+    inp = parse_input(data)
+    assert (inp.cad.density, inp.stiffness.density, inp.stiffness.density_source) == (7850, 7850, "varsayılan")

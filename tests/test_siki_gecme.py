@@ -13,6 +13,7 @@ import pytest
 
 from shaft_sizing.assembly import DesignError
 from shaft_sizing.elements import names_for_kinds
+from shaft_sizing.fatigue import section_cases
 from shaft_sizing.fatigue_plotting import build_profile_figure
 from shaft_sizing.form_data import change_kinds, form_from_data, form_kinds, form_to_data
 from shaft_sizing.input_loader import InputError, parse_input
@@ -455,6 +456,23 @@ def test_edge_needs_the_largest_moment_of_all_cases():
     edge, = p.edges_above_middle
     assert edge.x == close(0.0825) and edge.place == "göbeğin sağ kenarı"
     assert press(run("siki_gecme", -1)).edges_above_middle == ()
+
+
+@pytest.mark.parametrize("ratio, places", [(0, [0.065]), (1, []), (-1, [])])
+def test_edge_moment_from_the_unloaded_case(ratio, places):
+    """Ek kuvvet sol kenardaki momenti yalnız torksuz durumda ortadakinin üstüne çıkarır; tam torka bakmak yetmez."""
+    data = with_press(ratio=ratio)
+    data["extra_loads"] = [{"name": "Ek kuvvet", "x_mm": 40, "fz_n": 5500}]
+    a = analyze(data)
+    p = press(a)
+    assert [edge.x for edge in p.edges_above_middle] == close(places)
+    wanted = [w for w in a.sres.coverage_warnings if "göbeğin" in w]
+    assert wanted == ["Dişli sıkı geçmesi, göbeğin sol kenarı (x = 65,0 mm) kritik kesitler listesinde yok; eğilme momenti "
+                      "orada göbeğin ortasındakinden büyük."] * len(places)
+    if places:
+        def largest(x):
+            return max((case.moment, -case.ratio) for _, cases in section_cases(a.inp, a.res, x) for case in cases)
+        assert largest(0.065) == close((140.56, 0)) and largest(0.09) == close((110.00, 0))
 
 
 @pytest.mark.parametrize("name, index, notch, beta, text", [

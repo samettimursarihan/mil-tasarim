@@ -1,5 +1,6 @@
 """Arayüz testleri (streamlit AppTest)."""
 import base64
+import json
 import os
 import sys
 import tempfile
@@ -925,3 +926,21 @@ def test_automatic_notch_factor_in_the_table(quick, at, downloads):
     assert yaml.safe_load(downloads["tasarim_rijitlik.yaml"])["fatigue"]["sections"][index]["beta_k"] == "auto"
     edit_table(at, "sections", edited={index: {"beta_k": "oto"}})
     assert_only_error(at, f"Kritik kesitler, {index + 1}. satır, βk", "“oto” bir sayı değil")
+
+
+def test_wide_results_stay_readable(quick, at):
+    """Kritik kesit tablosunda Durum sabittir ve βk sütununa iki sayı sığar; üstteki sayılar küçük yazılır."""
+    at.selectbox(key="example").set_value("siki_gecme").run()
+    table = next(d for d in at.dataframe if "βk" in d.value.columns)
+    columns = json.loads(table.proto.columns)
+    assert columns["Durum"]["pinned"] is True and columns["βk"]["width"] == 80
+    assert '[data-testid="stMetricValue"] {font-size: 1.4rem;}' in APP.read_text(encoding="utf-8")
+
+
+def test_density_from_the_stiffness_block(quick, at):
+    data = example("siki_gecme")
+    del data["cad"]["density_kg_m3"]
+    data["stiffness"]["density_kg_m3"] = 2700
+    upload(at, data)
+    assert value(at, "density_kg_m3") == "2700" and not at.error
+    assert analysis(at).stiff.critical[0].speed == pytest.approx(35002.8, rel=REL)

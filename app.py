@@ -64,7 +64,8 @@ CATALOG_WARNING = ("Tasarım dosyasındaki rulman kataloğu yolu ('bearings_desi
 ANGLE_HELP = "Mile sol uçtan bakın: 0° üst, 90° sağ, 180° alt, 270° sol."
 BELT_HELP = "k = (S1 + S2)/(S1 − S2). Kol kuvvetleri oranı 3 ise k = 2; zincirde yaklaşık 1."
 
-# Streamlit'in yükleme kutusundaki İngilizce yazıları Türkçeleştirir ve yedi sekmeyi panele sığdırır.
+# Streamlit'in yükleme kutusundaki İngilizce yazıları Türkçeleştirir; yedi sekmeyi panele, üstteki dört sayıyı sütunlarına
+# sığdırır.
 CSS = """<style>
 [data-testid="stFileUploaderDropzone"] button p {font-size: 0;}
 [data-testid="stFileUploaderDropzone"] button p::after {content: "Dosya seç"; font-size: .875rem;}
@@ -72,6 +73,7 @@ CSS = """<style>
 [data-testid="stFileUploaderDropzoneInstructions"] span::after {content: "ya da buraya sürükleyin"; font-size: .875rem;}
 [data-testid="stSidebar"] [role="tablist"] {gap: .4rem;}
 [data-testid="stSidebar"] [role="tab"] p {font-size: .7rem;}
+[data-testid="stMetricValue"] {font-size: 1.4rem;}
 </style>"""
 
 
@@ -553,7 +555,9 @@ def render_tabs(result: dict[str, Any], model) -> None:
         st.dataframe(pd.DataFrame([row], columns=list(columns)), hide_index=True)
         if a.fres is not None:
             st.markdown("**Kritik kesitler** (gerilmeler MPa, x ve çaplar mm)")
-            st.dataframe(pd.DataFrame(section_rows(a.fres), columns=list(SECTION_COLUMNS)), hide_index=True)
+            st.dataframe(pd.DataFrame(section_rows(a.fres), columns=list(SECTION_COLUMNS)), hide_index=True,
+                         column_config={"βk": st.column_config.TextColumn(width=80),       # "1,57/1,22" sığsın
+                                        "Durum": st.column_config.TextColumn(pinned=True)})
             if (note := governing_note(a.fres)) is not None:
                 st.caption(note)
             st.caption(f"Not: {torsion_note(a.inp.fatigue.torque_ratio)}")
