@@ -27,7 +27,7 @@ fatigue:
 bearings_design: {life_hours: 20000}
 keys:
   - {name: Kaplin federi, location: 2, hub_width_mm: 75, form: A, p_shaft_allow_mpa: 100, p_hub_allow_mpa: 80, tau_allow_mpa: 60}
-press_fits:                  # bir elemanda ya feder ya sıkı geçme olur
+press_fits:                  # bir elemanda tek bağlantı olur: feder, sıkı geçme ya da kamalı mil
   - {name: Dişli sıkı geçmesi, location: 1, hub_width_mm: 50, hub_outer_mm: 100, friction: 0.12, slip_safety: 2, hub_yield_mpa: 335}
 cad:
   fillets:                   # beta_k: auto olan kademelerin yarıçapı da buradan alınır
@@ -37,4 +37,5 @@ cad:
     - {x_mm: 198, r_mm: 1.6}
   chamfer_mm: 1
   density_kg_m3: 7850
+  report: {project: Sıkı geçmeli dişli mili, author: Samet Timur Sarıhan}
 stiffness: {masses_kg: [4.5, 3], e_gpa: 210, g_gpa: 81, limits: {deflection_ratio: 0.0005, slope_rad: 0.001, twist_rad_per_m: 0.005, critical_low: 0.85, critical_high: 1.25}}

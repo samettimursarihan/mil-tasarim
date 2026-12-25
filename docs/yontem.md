@@ -64,11 +64,12 @@ kaplin 2. eleman sayılır. İki biçim aynı dosyada birlikte kullanılamaz.
 
 | Bölüm | `elements` ile | `gear` ve `coupling` ile |
 |---|---|---|
-| `keys[].location`, `press_fits[].location` | 1 ya da 2 (elemanın sırası) | `gear` ya da `coupling` |
+| `keys[].location`, `press_fits[].location`, `splines[].location` | 1 ya da 2 (elemanın sırası) | `gear` ya da `coupling` |
 | Kütleler (`stiffness`) | `masses_kg: [1. eleman, 2. eleman]` | `gear_mass_kg`, `coupling_mass_kg` |
 
 Örnekler: [ornek.yaml](../examples/ornek.yaml), [ara_mil.yaml](../examples/ara_mil.yaml),
-[kasnak_disli.yaml](../examples/kasnak_disli.yaml), [siki_gecme.yaml](../examples/siki_gecme.yaml).
+[kasnak_disli.yaml](../examples/kasnak_disli.yaml), [siki_gecme.yaml](../examples/siki_gecme.yaml),
+[kamali_mil.yaml](../examples/kamali_mil.yaml).
 Eksik, bilinmeyen veya geçersiz bir alan olduğunda program Türkçe bir hata mesajı verir ve 1 çıkış koduyla durur. YAML dosyasında ondalık
 ayırıcı noktadır.
 
@@ -95,6 +96,7 @@ konumuyla taşınır: sağdaki yatak sabit seçildiyse yine sağdaki yatak sabit
 | `shaft_sizing/calculations.py` | Hesaplar (ekrana yazmaz, çizim yapmaz) |
 | `shaft_sizing/notch.py` | Otomatik βk: DIN 743-2 formülleri (2. aşama) |
 | `shaft_sizing/press_fit.py` | Sıkı geçme: ISO 286 tablosu, geçme seçimi ve emniyetler (3. aşama) |
+| `shaft_sizing/spline.py` | Kamalı mil: ISO 14 tablosu, profil seçimi, yan yüzey basıncı, iç çaplı kademeler (3. aşama) |
 | `shaft_sizing/report.py` | Terminal raporu |
 | `shaft_sizing/plotting.py` | Diyagramlar (PNG) |
 | `shaft_sizing/force_plotting.py` | Kuvvet şeması (PNG) |
@@ -193,15 +195,16 @@ Re ikinci kez girilmez; 1. aşamadaki `material.yield_strength_mpa` kullanılır
 - σ_eD < σ_eAk ve Re ≤ Rm olmalıdır.
 - `torque_ratio` −1 ile 1 arasında bir sayı olmalıdır.
 - βk ≥ 1, αk ≥ 1, 0 ≤ ηk ≤ 1 olmalıdır. Bir kesitte βk ile αk/ηk birlikte verilemez.
-- `beta_k: auto` ise `notch` kademe, feder yuvası ya da sıkı geçme olmalıdır (büyük harf ve ASCII yazım da olur).
-  Kademede kesit bir kademe geçişinde durmalı ve o geçişin yarıçapı `cad.fillets` listesinde bulunmalıdır.
+- `beta_k: auto` ise `notch` kademe, feder yuvası, sıkı geçme ya da kamalı mil olmalıdır (büyük harf ve ASCII yazım da
+  olur). Kademede kesit bir kademe geçişinde durmalı ve o geçişin yarıçapı `cad.fillets` listesinde bulunmalıdır.
+  Kamalı milde kesit kamalı bir kademenin içinde ya da kenarında olmalıdır.
 - Bilinmeyen bir yüzey adı girilirse geçerli adlar listelenir.
 
 ### Hesap
 
 1. Ön çap (yalnızca burulma, bilgi amaçlı): d = [16T/(π·τ_em)]^(1/3)
 2. Her kesitte M, T ve N, 1. aşamadaki yük dağılımından bütün yük durumları için alınır.
-   - Kesit bir kademe geçişindeyse iki çaptan küçüğü kullanılır.
+   - Kesit bir kademe geçişindeyse iki çaptan küçüğü kullanılır. Kamalı kademede çap yerine kamaların iç çapı alınır.
    - Tork, eğilme momenti ya da eksenel kuvvet kesitte sıçrama yapıyorsa x⁻ ve x⁺ ayrı ayrı
      hesaplanır. Emniyet katsayısı küçük olan taraf rapora esas alınır; gerekli çap iki tarafın büyüğüdür.
 3. Gerilmeler: σ_eg = 32M/(πd³) (yük durumlarının en büyüğü), τ = 16T/(πd³). Burulma,
@@ -224,6 +227,7 @@ Re ikinci kez girilmez; 1. aşamadaki `material.yield_strength_mpa` kullanılır
 Program βk'yi DIN 743-2'ye göre eğilme (βk_e), çekme (βk_ç) ve burulma (βk_b) için ayrı ayrı hesaplar.
 
 **Kademe:** d küçük, D büyük çap; r yuvarlatma yarıçapı (`cad.fillets`); t = (D − d)/2. Ölçüler mm, Re MPa.
+Kademelerden biri kamalıysa d hesabında onun iç çapı, D hesabında dış çapı kullanılır.
 
 - αk_e = 1 + 1/√[0,62·r/t + 11,6·(r/d)·(1 + 2r/d)² + 0,2·(r/t)³·d/D]
 - αk_ç = 1 + 1/√[0,62·r/t + 7·(r/d)·(1 + 2r/d)²]
@@ -231,15 +235,20 @@ Program βk'yi DIN 743-2'ye göre eğilme (βk_e), çekme (βk_ç) ve burulma (�
 - φ = 1/(4·√(t/r) + 2), d/D ≤ 0,67 ise φ = 0. G'_e = 2,3·(1 + φ)/r (eğilme ve çekme), G'_b = 1,15/r.
 - Destek sayısı n = 1 + √G'·10^−(0,33 + Re/712), βk = αk/n. 1'in altında kalan βk 1 alınır.
 
-**Feder yuvası ve sıkı geçme:** yalnız çekme dayanımına bağlıdır (Rm MPa).
+**Feder yuvası, sıkı geçme ve kamalı mil:** yalnız çekme dayanımına bağlıdır (Rm MPa).
 
 | Çentik | βk_e = βk_ç | βk_b |
 |---|---|---|
 | Feder yuvası | 3,0·(Rm/1000)^0,38 | 0,56·βk_e + 0,1 |
 | Sıkı geçme | 2,7·(Rm/1000)^0,43 | 0,65·βk_e |
+| Kamalı mil | 1 + 0,45·(βk_b − 1) | exp(4,2·10⁻⁷·Rm²) |
 
 Bu değerler ders kitaplarındaki yaklaşık tablolardan büyük çıkabilir. Örneğin Rm = 600 MPa'da feder yuvası için
 βk_e = 2,47, βk_b = 1,48 bulunur; tablolarda aynı yuva için daha küçük sayılar verilir.
+
+Kamalı milde durum terstir: Rm = 600 MPa'da βk_e = 1,07 ve βk_b = 1,16 bulunur ve bunlar iç çapla hesaplanan gerilmeye
+uygulanır. Kitaplarda kamalı mil için verilen 2–3 gibi değerler çoğu kez dış çapa göredir. Böyle bir değeri elle girerken
+iç çapa çevirin: (d/D)³ ile çarpın (8×36×42'de 0,63).
 
 Yorulma hesabında 6. adım βk'ler genliğin içine konarak yapılır:
 σ_vg,k = √[(βk_e·σ_eg + βk_ç·σ_çg)² + 3·(βk_b·τ_bg)²], S_yorulma = σ_ed'·b0·b1/σ_vg,k.
@@ -250,7 +259,8 @@ eğilme/burulma değerleri görünür.
 **Uyarılar** (genel sonucu değiştirmez):
 - Kademede r/t < 0,03 ya da d/D > 0,98 ise αk formülü geçerli olduğu aralığın dışındadır; hesaplanan βk yine kullanılır.
 - Kesitin çentik türü oradaki mil-göbek bağlantısına uymuyor: sıkı geçmeli elemanın yerinde çentik "feder
-  yuvası", ya da federli elemanın yerinde βk'si otomatik bir kesitin çentiği "sıkı geçme".
+  yuvası"; federli elemanın yerinde βk'si otomatik bir kesitin çentiği "sıkı geçme"; kamalı elemanın yerinde çentik
+  "feder yuvası" ya da "sıkı geçme".
 
 ### Kapsam uyarısı, tolerans ve tablolar
 
@@ -263,12 +273,13 @@ raporun sonunda belirgin bir uyarı çıkar:
 - M_max'ın olduğu kesit (yük durumlarının en büyüğü),
 - çapın değiştiği her kademe geçişi,
 - burulma değişkense (R ≠ 1) iki elemanın konumu; buralarda moment olmasa da yorulma vardır,
-- feder ya da sıkı geçme takılan yerler (3. aşama),
+- feder, sıkı geçme ya da kamalı mil olan yerler (3. aşama),
 - sıkı geçmede göbeğin kenarı (x ± b/2), bileşke moment orada göbeğin ortasındakinden büyükse
-  (yük durumlarının en büyüğü).
+  (yük durumlarının en büyüğü),
+- kamaların, dış çap değişmeden bittiği yer (yanında aynı çapta kamasız bir kademe varsa).
 
 Aynı konum için tek uyarı yazılır. Kritik kesit ile M_max kesiti aynı yerdeyse ikisi tek uyarıda
-birleşir; feder ya da sıkı geçme aynı yerdeyse ayrıca yazılmaz.
+birleşir; mil-göbek bağlantısı aynı yerdeyse ayrıca yazılmaz.
 
 Bu durumda genel sonuç "UYGUN (eksik kesit var)" (ya da "YETERSİZ (eksik kesit
 var)") olarak yazılır.
@@ -299,6 +310,7 @@ altına inildiğinde de geçerlidir.
   (yarıçap, çap oranı) yalnızca βk ile hesaba girer.
 - Feder yuvası gibi çentiklerde kesitin zayıflaması ayrıca hesaplanmaz; etkisi βk içindedir. Sıkı geçmenin
   mildeki basıncı yorulma hesabına ayrıca girmez, onun etkisi de βk içindedir.
+- Kamalı milde otomatik βk yalnız kama diplerini kapsar. Göbeğin kenar etkisi ve kama çıkışı hesaba katılmaz.
 - τ_em yalnızca ön çap için kullanılır. Ön çap karar vermez, bilgi amaçlıdır.
 - Kesme kuvvetinin oluşturduğu kayma gerilmesi ihmal edilir.
 - Kapsam kontrolünde konumlar 1e-6 mm toleransla karşılaştırılır. Kademe
@@ -309,7 +321,7 @@ altına inildiğinde de geçerlidir.
 
 ## 3. Aşama – Rulman ve Mil-Göbek Bağlantısı Seçimi
 
-`bearings_design`, `keys` ve `press_fits` blokları isteğe bağlıdır. Üçü de kademeli mil
+`bearings_design`, `keys`, `press_fits` ve `splines` blokları isteğe bağlıdır. Hepsi kademeli mil
 tanımına (`fatigue.steps`) ihtiyaç duyar; `fatigue` bloğu yoksa program
 anlaşılır bir hata verir. 1. ve 2. aşama örnekleri değişmeden çalışır.
 
@@ -317,6 +329,7 @@ anlaşılır bir hata verir. 1. ve 2. aşama örnekleri değişmeden çalışır
 python -m shaft_sizing examples/tasarim.yaml
 # PNG: cikti/tasarim_diyagramlar.png, cikti/tasarim_profil.png, cikti/tasarim_smith.png
 python -m shaft_sizing examples/siki_gecme.yaml         # sıkı geçmeli helis dişli, federli kaplin, otomatik βk
+python -m shaft_sizing examples/kamali_mil.yaml         # kamalı mil üzerinde düz dişli, federli kaplin, ters dönen çalışma
 ```
 
 ### Girdiler
@@ -329,7 +342,7 @@ bearings_design:
 keys:
   - {name: Dişli federi, location: gear, hub_width_mm: 40, form: A,     # elements biçiminde location: 1 ya da 2
      p_shaft_allow_mpa: 100, p_hub_allow_mpa: 80, tau_allow_mpa: 60}
-press_fits:                  # bir elemanda ya feder ya sıkı geçme olur
+press_fits:                  # bir elemanda tek bağlantı olur: feder, sıkı geçme ya da kamalı mil
   - {name: Kaplin sıkı geçmesi, location: coupling, hub_width_mm: 40, hub_outer_mm: 60,
      friction: 0.12, slip_safety: 2, hub_yield_mpa: 335}
 ```
@@ -338,7 +351,7 @@ Katalog YAML'ında iki liste bulunur: `bearings` sabit bilyalı, `roller_bearing
 (NU) rulmanlar. Özel katalogda ikincisi isteğe bağlıdır; yalnız `free_bearing: roller` için gerekir.
 Her rulmanda `name`, `d_mm`, `D_mm`, `B_mm`, `C_kn` ve `C0_kn` alanları vardır. Bilyalıda bileşik yük
 katsayısı `f0` isteğe bağlıdır; yatak eksenel yük taşıyorsa gerekir. Aynı ad iki listede birden
-olamaz. Her elemana en fazla bir bağlantı tanımlanabilir: ya feder ya sıkı geçme.
+olamaz. Her elemana en fazla bir bağlantı tanımlanabilir: feder, sıkı geçme ya da kamalı mil.
 
 `press_fits` alanları:
 
@@ -359,6 +372,20 @@ olamaz. Her elemana en fazla bir bağlantı tanımlanabilir: ya feder ya sıkı 
 
 `fit` ve altındaki alanlar isteğe bağlıdır. Milin E'si ve yoğunluğu rijitlik hesabındaki değerlerdir;
 `stiffness` yoksa 210 GPa ve 7850 kg/m³ alınır. Milin ν'sü 0,3'tür.
+
+Kamalı mil `splines` listesiyle tanımlanır:
+
+```yaml
+splines:
+  - {name: Dişli kamaları, location: gear, hub_width_mm: 40, p_allow_mpa: 40, centering: side}
+```
+
+| Alan | Açıklama | Birim |
+|---|---|---|
+| `name`, `location` | Bağlantının adı; elemanın yeri (`keys` ile aynı) | – |
+| `hub_width_mm` | Göbek genişliği b; kamaların taşıyan boyu | mm |
+| `p_allow_mpa` | p_em, kamaların yan yüzeyinde izin verilen basınç | MPa |
+| `centering` | `inner` içten merkezleme (varsayılan) ya da `side` yandan merkezleme; isteğe bağlı | – |
 
 ### Rulman seçimi
 
@@ -478,11 +505,48 @@ mili de soğutun ya da daha gevşek geçme seçin.
 
 Formüller V. Temiz, Mil-Göbek Bağlantıları'ndandır; tolerans ve sapmalar ISO 286'dan alınmıştır.
 
+### Kamalı mil seçimi
+
+Elemanın oturduğu kademenin çapı kamaların dış çapı D'dir ve kamalar kademe boyunca açılır. Program paralel yanlı
+profili ISO 14 tablosundan D'ye göre seçer: z kama sayısı, d iç çap, B kama genişliği.
+
+| Seri | Profiller z×d×D (B) [mm] |
+|---|---|
+| hafif seri | 6×23×26 (6), 6×26×30 (6), 6×28×32 (7), 8×32×36 (6), 8×36×40 (7), 8×42×46 (8), 8×46×50 (9), 8×52×58 (10), 8×56×62 (10), 8×62×68 (12), 10×72×78 (12), 10×82×88 (12), 10×92×98 (14), 10×102×108 (16), 10×112×120 (18) |
+| orta seri | 6×11×14 (3), 6×13×16 (3,5), 6×16×20 (4), 6×18×22 (5), 6×21×25 (5), 6×23×28 (6), 6×26×32 (6), 6×28×34 (7), 8×32×38 (6), 8×36×42 (7), 8×42×48 (8), 8×46×54 (9), 8×52×60 (10), 8×56×65 (10), 8×62×72 (12), 10×72×82 (12), 10×82×92 (12), 10×92×102 (14), 10×102×112 (16), 10×112×125 (18) |
+
+Her D'nin tek profili vardır; yalnız D = 32 mm'de iki tane bulunur. Orada önce hafif seri denenir, basınç yetmezse orta
+seri; o da yetmezse sonuç orta seriyle YETERSİZ yazılır.
+
+1. r_m = (d + D)/4, h = (D − d)/2, Ft = T/r_m. T tam torktur.
+2. Yan yüzey basıncı p = Ft/(h·b·z·k). k yükü taşıyan kamaların payıdır: içten merkezlemede 0,75, yandan merkezlemede 0,9.
+3. Gereken göbek boyu l_ger = Ft/(h·z·k·p_em).
+4. p ≤ p_em ise UYGUN, değilse YETERSİZ'dir ("yan yüzey basıncı 44,70 > 40 MPa"). Sonuç genel sonuca katılır.
+
+ISO 14 içten merkezlemeyi tanımlar; yandan merkezleme aynı ölçülerle hesaplanır. Göbek federdeki gibi elemana ortalanır ve
+kademenin içinde kalır. Kamalı kademede yatak ya da öbür eleman olamaz; varsa kademe ikiye bölünür.
+
+Kamalı kademede iki çap vardır:
+
+| Çap | Kullanıldığı yer |
+|---|---|
+| İç çap d | Eğilme, çekme ve burulma gerilmesi, akma, b0, mevcut çap; rijitlikte I, A ve kütle; burulma açısı; kamalı göbeğin montajı |
+| Dış çap D | Yuvarlatma sınırları, öbür parçaların montajı, omuz kontrolü, STEP modeli, profil çizimi |
+
+Kademe kenarındaki kesitin çapı iki kademenin hesap çapının küçüğüdür (kamalıda d). Otomatik kademe βk'sinde küçük çap
+budur, büyük çap iki dış çapın büyüğüdür.
+
+Kamalı mil eksenel kuvvet taşımaz; helis dişlide bu bir not olarak yazılır. Burulma değişkense (R ≠ 1) p_em değişken yüke
+göre girilmelidir; program bunu da hatırlatır.
+
+Hesap V. Temiz, Mil-Göbek Bağlantıları'ndan, profiller ISO 14'ten alınmıştır.
+
 ### Montaj ve çakışma
 
 - **Montaj:** Her rulman ve eleman milin en az bir ucundan yerine
   takılabilmelidir. Elemanın oturduğu kademeden mil ucuna kadar o taraftaki
-  hiçbir kademe çapı oturma çapından büyük olmamalıdır. İki taraf da
+  hiçbir kademe çapı oturma çapından büyük olmamalıdır. Kamalı göbeğin deliği
+  kamaların iç çapındadır; geçeceği kademelerin çapı en çok d olabilir. İki taraf da
   engelliyse sonuç YETERSİZ olur ("monte edilemez"). Raporda ve parça
   listesinde her elemanın takılabildiği uç yazılır (sol / sağ / iki uçtan).
   Monte edilemeyen elemanın parça listesindeki durumu da YETERSİZ olur. Rulmanın
@@ -495,7 +559,7 @@ Formüller V. Temiz, Mil-Göbek Bağlantıları'ndandır; tolerans ve sapmalar I
 
 ### Eksenel kuvvetin dayandığı yüzeyler
 
-Feder eksenel kuvvet taşımaz; federli helis dişlinin ve sabit yatağın bir omza, burca, segmana ya da somuna
+Feder ve kamalı mil eksenel kuvvet taşımaz; bunlarla bağlanan helis dişlinin ve sabit yatağın bir omza, burca, segmana ya da somuna
 dayanması gerekir. Eksenel kuvvet varsa program kademe çaplarından omuz olup olmadığına bakar:
 
 1. Helis dişli: Fx sağa ise dişli sağ yüzünden, sola ise sol yüzünden dayanır.
@@ -503,7 +567,7 @@ dayanması gerekir. Eksenel kuvvet varsa program kademe çaplarından omuz olup 
    mil, bileziği o yandaki omuzla iter.
 3. O yandaki ilk farklı çaplı kademenin çapı oturma çapından büyükse omuz vardır. Küçükse ya da o yanda
    başka kademe yoksa (mil ucu) omuz yoktur.
-4. Boşluk, omuz ile o yandaki yüz arasındaki uzaklıktır. Yüzün yeri dişlide federdeki göbek
+4. Boşluk, omuz ile o yandaki yüz arasındaki uzaklıktır. Yüzün yeri dişlide bağlantının göbek
    genişliğinden, yatakta seçilen rulmanın B'sinden bulunur; genişlik belli değilse boşluk yazılmaz.
    Boşluk varsa araya burç konur ya da kademe sınırı kaydırılır. Omuzdan önce aynı çapta başka bir
    parça duruyorsa "arada 2. dişli var" gibi yazılır; kuvvet omza o parçadan geçer, burçlar parçaların
@@ -524,10 +588,14 @@ için satır yazılmaz.
 | Kademe çapı katalogda yok (mevcut iç çaplar listelenir) | Hata |
 | Kademe çapı feder tablosunun dışında (≤ 12 veya > 50 mm) | Hata |
 | Göbek kademeye sığmıyor; yatak ya da eleman tam kademe geçişinde | Hata |
-| Bir elemanda hem feder hem sıkı geçme, ya da iki sıkı geçme | Hata |
+| Bir elemanda birden fazla bağlantı (feder, sıkı geçme, kamalı mil) | Hata |
 | Göbek dış çapı oturduğu mil çapını aşmıyor ya da dişlinin taksimat (kasnağın kendi) çapına ulaşıyor | Hata |
 | Sıkı geçmede d ≤ 10 ya da > 120 mm; elle seçilen H7/t6, d ≤ 24 mm'de | Hata |
 | μ, k, akma emniyeti, ν ya da Rz izin verilen aralıkta değil; bilinmeyen geçme adı | Hata |
+| Kamalı kademenin çapı ISO 14 tablosunda yok (geçerli çaplar listelenir) | Hata |
+| Kamalı kademede yatak ya da öbür eleman da var | Hata |
+| Kamalı milde b ya da p_em sıfır ya da eksi; bilinmeyen merkezleme | Hata |
+| Otomatik "kamalı mil" kesiti kamalı bir kademenin içinde ya da kenarında değil | Hata |
 | `beta_k: auto` ama çentik türü uygun değil, kademe geçişi ya da yuvarlatma yarıçapı yok | Hata |
 | Yatak eksenel yük taşıyor ama özel katalogda `f0` yok | Hata |
 | `free_bearing: roller` seçili ama özel katalogda `roller_bearings` yok; aynı ad iki listede birden | Hata |
@@ -536,14 +604,16 @@ için satır yazılmaz.
 | C'si yeten hiçbir rulmanın s0'ı yetmiyor (bilyalıda 1, makaralıda 1,5) | YETERSİZ |
 | Feder boyu Lmax'ı ya da göbek genişliğini aşıyor | YETERSİZ |
 | Hiçbir geçme kaymaya yetmiyor; göbekte ya da milde akma emniyeti yetmiyor | YETERSİZ |
+| Kamaların yan yüzey basıncı p_em'i aşıyor | YETERSİZ |
 | Eleman monte edilemiyor; rulman ve göbek çakışıyor | YETERSİZ |
 | Makaralı rulmanda yük çok az ya da yataktaki eğim 4′ sınırını aşıyor | Yalnız uyarı |
 | Kesitin çentik türü mil-göbek bağlantısına uymuyor; otomatik βk'de r/t ya da d/D aralık dışında | Yalnız uyarı |
 | Göbeğin takılma sıcaklığı 350 °C'yi aşıyor | Yalnız uyarı |
 | Göbeğin takılma sıcaklığı 200 °C ile 350 °C arasında | Yalnız not |
-| Eksenel kuvvetin dayanacağı omuz yok | Yalnız not |
+| Eksenel kuvvetin dayanacağı omuz yok; helis dişli federle ya da kamalı mille bağlı | Yalnız not |
+| Burulma değişken ve federli ya da kamalı bağlantı var | Yalnız not |
 
-**Genel sonuç:** Yorulma kesitleri, rulmanlar, federler, sıkı geçmeler, montaj ve çakışma
+**Genel sonuç:** Yorulma kesitleri, rulmanlar, federler, sıkı geçmeler, kamalı miller, montaj ve çakışma
 kontrollerinden herhangi biri YETERSİZ ise genel sonuç da YETERSİZ olur. Eksik
 kesit varsa "(eksik kesit var)" eki yazılır.
 
@@ -567,10 +637,13 @@ kesit varsa "(eksik kesit var)" eki yazılır.
   göbeği sertleştirmesi hesaba katılmaz.
 - Radyal kuvvetin ve devrilme momentinin sıkı geçmedeki yüzey basıncına etkisi hesaba katılmaz.
 - Sıkı geçmede mil ve göbek çalışırken aynı sıcaklıktadır; farklı malzemelerde sıcaklığın sıkılığa etkisi hesaplanmaz.
+- Kamalar kademe boyunca açılır; dayanım ve rijitlik kamaların iç çapıyla hesaplanır. Yükün payı k dışında yük dağılımı
+  incelenmez.
 - Montaj kontrolünde yalnızca kademe çapları dikkate alınır. Sıkı geçme dışındaki geçme toleransları,
   segman yuvaları ve diğer elemanların montaj sırası hesaba katılmaz. Çapı
   oturma çapına eşit olan bir kademe montaja engel sayılmaz.
 - Profil çiziminde dişli taksimat çapıyla, kasnak kendi çapıyla, kaplin ise sembolik yükseklikle çizilir.
+  Kamalı kademe dış çapla çizilir, iç çapı ince çizgiyle gösterilir.
   Bilyalı rulman daireyle, makaralı rulman dikdörtgenle gösterilir.
 
 ---
@@ -594,7 +667,7 @@ komutunu yazıp durur. pymupdf yalnızca PDF testleri içindir.
 |---|---|
 | `fillets[]` | `x_mm` (kademe geçişi) ve `r_mm` |
 | `chamfer_mm` | Mil uçlarındaki 45° pah |
-| `density_kg_m3` | Yoğunluk, varsayılan 7850 |
+| `density_kg_m3` | Yoğunluk. Yazılmazsa `stiffness` bloğundaki değer, o da yoksa 7850 |
 | `report.project`, `report.author` | PDF kapağı |
 | `report.sources` | PDF kaynak listesi; verilmezse genel bir ifade yazılır |
 | `report.assumptions` | PDF'te "Kullanıcı kabulleri" başlığıyla görünür |
@@ -612,9 +685,12 @@ geçişi yok; aynı geçişe iki yuvarlatma; yuvarlatma ya da pah kademeye sığ
 
 ### STEP modeli
 
-- Yalnızca mil: kademeler, yuvarlatmalar, uç pahları ve feder yuvaları. Birim mm, tek katı.
+- Yalnızca mil: kademeler, yuvarlatmalar, uç pahları, feder yuvaları ve kamalar. Birim mm, tek katı.
 - Mil ekseni X'tir. Yuvalar +Z tarafında, aynı hizada ve elemana ortalıdır.
 - Yuva derinliği t1, mil yüzeyinin en üst noktasından ölçülür. Form A yuvarlak, form B düz uçludur.
+- Kamalı kademede kama araları kademe boyunca iç çapa kadar boşaltılır, bir kama +Z yönündedir. Oluklar kademenin
+  içinde kalan omuz yuvarlatmasını ve uç pahını da keser. Kama dibi yuvarlatması ve kama çıkışı çizilmez.
+  Profilin alanı: A = π·d²/4 + z·∫ [√(D²/4 − t²) − √(d²/4 − t²)] dt, t = −B/2 … B/2.
 - `keys` yoksa yuvasız, `cad` yoksa yuvarlatmasız ve pahsız üretilir. Sıkı geçme yerinde mil düz kalır.
 - Uygun boyu bulunamayan federin yuvası çizilmez ve uyarı verilir.
 - Hacim ve kütle CAD modelinden gelir; PDF'te görünmeleri için `--step` de verilmelidir.
@@ -653,7 +729,7 @@ python -m shaft_sizing examples/tasarim_rijitlik.yaml --pdf
 |---|---|---|
 | `gear_mass_kg`, `coupling_mass_kg` ya da `masses_kg` | Elemanların kütlesi [kg]; 0 olabilir. `elements` biçiminde `masses_kg: [1. eleman, 2. eleman]` | zorunlu |
 | `e_gpa`, `g_gpa` | Elastisite ve kayma modülü [GPa] | 210, 81 |
-| `density_kg_m3` | Yoğunluk; `cad` bloğunda yazılmışsa o kullanılır | 7850 |
+| `density_kg_m3` | Yoğunluk; `cad` bloğunda da yazılmışsa oradaki kullanılır. Yalnız burada yazılmışsa STEP kütlesi de bununla hesaplanır | 7850 |
 | `shear_deformation` | Kayma etkisi (`true` / `false`). `false`: ders kitaplarındaki basit kiriş teorisi | `true` |
 | `limits.deflection_ratio` | Sehim sınırı / yataklar arası uzaklık l | 0,0005 |
 | `limits.slope_rad` | Eğim sınırı [rad] | 0,001 |
@@ -718,6 +794,8 @@ kadar aşıldığı yazılır.
 - **Göbekler ihmal edilir.** Göbeklerin mili rijitleştirmesi hesaba katılmaz.
 - Kayma etkisi ve mil kesitlerinin dönme eylemsizliği hesaba katılır. Kapatılırsa kısa ve
   kalın millerde sehim düşük, kritik devirler (özellikle ikinci ve üçüncü) yüksek çıkar.
+- **Kamalı kademe iç çaplı düz mil sayılır.** I, A, kütle ve burulma açısı d ile hesaplanır. Bu güvenli taraftadır; gerçek
+  sehim biraz daha küçüktür. Örneğin 8×36×42 profilinin gerçek eğilme rijitliği Ø36 düz milinkinden yaklaşık %39 büyüktür.
 - Kademe geçişinde kesit birden değişir. Omuz yakınındaki gerilme dağılımının rijitliğe
   etkisi hesaba katılmaz.
 - Sehim eleman kuvvetlerinden ve ek kuvvetlerden hesaplanır; ağırlıkların sehmi katılmaz.
@@ -757,6 +835,7 @@ Kapatmak için açılan komut penceresini kapatın.
   girişi, dönüş yönü ve sabit yatak seçilir; alanlar seçilen türe göre değişir. Açılar mile sol uçtan
   bakınca verilir: 0° üst, 90° sağ, 180° alt, 270° sol. Ek kuvvetler tabloya yazılır. Tek düz dişli ve
   kaplinli tasarım kısa biçimde (`gear`, `coupling`), öbürleri `elements` listesiyle kaydedilir.
+  `elements` ile açılmış kamalı milli tasarımın biçimi değişmez.
 - **Kuvvet şeması:** Yeni seçeneklerden biri kullanıldığında grafiklerin başında, mile sol uçtan
   bakışta her elemanın kuvvetleri okla gösterilir. ⊗ sağa (bakandan uzağa), ⊙ sola (bakana doğru).
 - **Sayı yazımı:** Alanlarda ve tablolarda "7,5" ile "7.5" aynıdır; tarayıcının dili
@@ -770,8 +849,9 @@ Kapatmak için açılan komut penceresini kapatın.
   "Rijitlik" sekmesi görünür. Kütleler girilmeden diğer sonuçlar gösterilir ve genel
   sonuca "rijitlik hesaplanmadı" yazılır; bu durumda kaydedilen dosyada rijitlik ayarları olmaz.
   "Kayma etkisini hesaba kat" anahtarı açık gelir; dosyaya yalnız kapatılırsa yazılır.
-- **Mil-göbek bağlantısı:** "Rulman ve göbek" sekmesinde her eleman için Yok, Feder ya da Sıkı geçme seçilir. Yalnız
-  seçilenin alanları görünür; öbürüne yazılanlar silinmez. Göbeğin malzemesi ve pürüzler "Malzeme ve pürüzler"
+- **Mil-göbek bağlantısı:** "Rulman ve göbek" sekmesinde her eleman için Yok, Feder, Sıkı geçme ya da Kamalı mil
+  seçilir. Yalnız seçilenin alanları görünür; öbürlerine yazılanlar silinmez. Kamalı milde merkezleme dosyaya yalnız
+  "Yandan" ise yazılır. Göbeğin malzemesi ve pürüzler "Malzeme ve pürüzler"
   bölümündedir; dosyaya yalnız varsayılandan farklıysa yazılır. Rijitlik açık ama kütleler boşsa milin yazılan E'si ve
   yoğunluğu geçme hesabında da kullanılmaz; ekranda bir not bunu söyler.
 - **Otomatik βk:** "Kritik kesitler" tablosunda βk hücresine "otomatik" yazılır; dosyada `auto` olarak durur.

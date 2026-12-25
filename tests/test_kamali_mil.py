@@ -4,6 +4,7 @@ Beklenen değerler programdan bağımsız hesaplanmıştır; bağıl tolerans %0
 """
 import copy
 import math
+import re
 
 import matplotlib.pyplot as plt
 import pytest
@@ -24,6 +25,7 @@ from tests.test_centik import checked, lines_of, with_powers
 from tests.test_duzeltmeler import crossing
 from tests.test_eleman_girdisi import assert_round_trip
 from tests.test_rapor_satirlari import check_lines, report_lines
+from tests.test_selection import EXAMPLES
 from tests.test_yukler import INF, SPLINE_DESIGNS, analyze, close, design, run, to_elements, with_ratio
 
 MPA, UM = 1e6, 1e-6
@@ -95,6 +97,15 @@ def test_table():
     for p in SPLINE_TABLE:             # kamalar iç dairede birbirine değmez, yükseklik 1 mm'den azdır
         assert p.teeth in (6, 8, 10) and 0.0009 < p.height < 0.0066
         assert 2 * math.asin(p.width / p.inner) < 2 * math.pi / p.teeth
+
+
+def test_method_document_has_the_same_table():
+    """docs/yontem.md'deki profil tablosu programdakiyle aynı olmalı."""
+    text = (EXAMPLES.parent / "docs" / "yontem.md").read_text(encoding="utf-8")
+    shown = [(series, *(float(v.replace(",", ".")) for v in values))
+             for series, cells in re.findall(r"^\| (hafif seri|orta seri) \|(.*)\|$", text, re.M)
+             for values in re.findall(r"(\d+)×(\d+)×(\d+) \(([\d,]+)\)", cells)]
+    assert shown == [(p.series, p.teeth, *(close(v * 1e3) for v in (p.inner, p.outer, p.width))) for p in SPLINE_TABLE]
 
 
 @pytest.mark.parametrize("name, area", [("8×36×42", 1186.80), ("6×26×30", 603.49), ("10×112×125", 11026.6)])
