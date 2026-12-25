@@ -1,0 +1,12 @@
+# Modülü program seçer; dişler iki yönde zorlanır
+gear_pair:
+  torque_nm: 200
+  speed_rpm: 730
+  teeth: [18, 81]
+  module_mm: auto
+  width_ratio: 6                   # ψ = b/(π·mn)
+  profile_shift: [0.3, -0.3]
+  quality: 8
+  reversing: true
+  materials: [16MnCr5, 16MnCr5]
+  application_factor: 1.75

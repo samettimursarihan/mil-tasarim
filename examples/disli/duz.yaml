@@ -1,0 +1,10 @@
+# Elektrik motorundan konveyöre düz dişli çifti
+gear_pair:
+  power_kw: 15
+  speed_rpm: 1460                  # pinyonun (küçük dişlinin) devri
+  teeth: [20, 61]                  # [pinyon, çark]
+  module_mm: 3
+  width_mm: 30
+  quality: 8                       # DIN 3961
+  materials: [16MnCr5, 16MnCr5]    # [pinyon, çark]
+  application: {driver: elektrik motoru, machine: hafif darbeli}

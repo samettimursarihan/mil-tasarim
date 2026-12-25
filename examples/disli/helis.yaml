@@ -1,0 +1,15 @@
+# Eksen aralığı verilmiş helis dişli çifti
+gear_pair:
+  power_kw: 22
+  speed_rpm: 960
+  teeth: [19, 58]
+  module_mm: 4
+  width_mm: 45
+  helix_angle_deg: 15
+  center_distance_mm: 160          # profil kaydırma bundan hesaplanır
+  quality: 7
+  materials:
+    - {root_strength_mpa: 800, contact_strength_mpa: 1400, hardened: true}
+    - 16MnCr5
+  application_factor: 1.5
+  lubrication: {viscosity_40_mm2s: 220, roughness_rz_um: 4}
