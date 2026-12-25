@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape
 
-from reportlab.platypus import CondPageBreak, Paragraph
+from reportlab.platypus import CondPageBreak, Paragraph, Table
 
 from shaft_sizing.pdf_base import (
     BODY,
@@ -67,6 +67,10 @@ SOURCES = (
 )
 DISCLAIMER = "Bu rapor standartlara uygunluk belgesi değildir."
 Rows = list[list[str]]
+
+
+def _whole_table(headings: list[Paragraph], body: Table) -> list:
+    return headed_table(headings, body, whole=True)
 
 
 def _pair(values: tuple[float, float]) -> str:
@@ -144,13 +148,13 @@ def _gear_rows(inp: GearPairInput) -> Rows:
 
 def _inputs(inp: GearPairInput) -> list:
     columns = ["Büyüklük", "Değer"]
-    flow = headed_table([*section("A. Girdiler")[1:], Paragraph("Yük ve emniyet", H2)],
+    flow = _whole_table([*section("A. Girdiler")[1:], Paragraph("Yük ve emniyet", H2)],
                         table(columns, _load_rows(inp), [1, 2]))
-    flow += headed_table([Paragraph("Dişli çifti", H2)], table(columns, _geometry_rows(inp), [1, 2]))
-    flow += headed_table([Paragraph("Malzeme ve delik", H2)], table(list(SUMMARY_COLUMNS), _gear_rows(inp), [1.2, 1.6, 1.6]))
+    flow += _whole_table([Paragraph("Dişli çifti", H2)], table(columns, _geometry_rows(inp), [1, 2]))
+    flow += _whole_table([Paragraph("Malzeme ve delik", H2)], table(list(SUMMARY_COLUMNS), _gear_rows(inp), [1.2, 1.6, 1.6]))
     others = _other_rows(inp)
     if others:
-        flow += headed_table([Paragraph("Yağlama ve elle girilen faktörler", H2)], table(columns, others, [1, 2]))
+        flow += _whole_table([Paragraph("Yağlama ve elle girilen faktörler", H2)], table(columns, others, [1, 2]))
     return flow
 
 
@@ -174,9 +178,9 @@ def _summary(design: GearDesign, notices: tuple[Notice, ...], model: GearModelRe
     rows = [[escape(cell) for cell in row] for row in rows]
     title = f"Özet tablo (mn = {plain(r.module)} mm, b = {plain(r.width)} mm, a = {fmt(r.center_distance, 3)} mm)"
     body = table(list(SUMMARY_COLUMNS), [*rows, [name, *map(status_markup, statuses)]], [1.2, 1.6, 1.6], markup=(0, 1, 2))
-    flow += headed_table([Paragraph(title, H2)], body)
+    flow += _whole_table([Paragraph(title, H2)], body)
     if model is not None:
-        flow += headed_table([Paragraph("STEP modeli", H2)], table(
+        flow += _whole_table([Paragraph("STEP modeli", H2)], table(
             ["Dişli", "Hacim [mm³]", "Yoğunluk [kg/m³]", "Kütle [kg]", "STEP dosyası"],
             [[gear, fmt(volume, 1), plain(m.density), fmt(mass, 4), model.path.name]
              for gear, volume, m, mass in zip(NAMES, model.volumes, design.inp.materials, model.masses)],

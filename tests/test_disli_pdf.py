@@ -119,6 +119,18 @@ def test_tables_and_formulas_are_not_split(tmp_path, reports, name):
         assert not any(j.startswith(squeeze(row)) for j in joined), row
 
 
+@pytest.mark.parametrize("name", [*NAMES, "helis"])
+def test_every_table_is_on_one_page(tmp_path, reports, name):
+    """Bölünen tablonun başlık satırı sonraki sayfada yinelenir."""
+    pair, doc = reports[name] if name in reports else make(tmp_path, case(name), model=STEP)
+    lines = [ln.strip() for ln in body(doc).splitlines()]
+    others = name in ("D4", "helis")             # yağlama ve elle girilen faktörler tablosu
+    assert lines.count("Değer") == 2 + others
+    formulas = 1 if pair.result is not None else 0      # B bölümündeki geometri tablosunun başlığı
+    assert lines.count("Büyüklük") == 3 + others + formulas
+    assert lines.count("Hacim [mm³]") == (name in ("delikli", "helis"))
+
+
 def test_cover(reports):
     cover = norm(reports["delikli"][1][0].get_text())
     assert cover.startswith("Dişli Çifti Hesap Raporu Redüktör, 1. kademe Hazırlayan: Samet Timur Sarıhan Tarih: ")

@@ -142,10 +142,13 @@ def with_headings(headings: list[Paragraph], room: float, body) -> list:
     return [CondPageBreak(room), *headings, body]
 
 
-def headed_table(headings: list[Paragraph], body: Table) -> list:
-    """Başlıklar tablonun ilk iki satırından ayrılmaz; uzun tablo sonraki sayfada başlık satırıyla sürer."""
+def headed_table(headings: list[Paragraph], body: Table, whole: bool = False) -> list:
+    """Başlıklar tablonun ilk iki satırından ayrılmaz; uzun tablo sonraki sayfada başlık satırıyla sürer.
+
+    whole: bir sayfaya sığan tablo bölünmez, yer yoksa yeni sayfada başlar.
+    """
     body.wrap(WIDTH, A4[1])
-    return with_headings(headings, sum(body._rowHeights[:3]), body)
+    return with_headings(headings, sum(body._rowHeights if whole else body._rowHeights[:3]), body)
 
 
 def bullets(items) -> list:
