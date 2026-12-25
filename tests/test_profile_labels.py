@@ -41,3 +41,28 @@ def test_smith_labels_do_not_overlap(ratio, extra):
     joined = " ".join(t.get_text() for t in ax.texts)
     assert all(s.section.name in joined for s in fres.sections)
     plt.close(fig)
+
+
+@pytest.mark.parametrize("extra", [(), (102, 103, 187, 262, 264), (-10, -9, 288, 290), tuple(range(100, 114, 2))])
+def test_crowded_section_labels_move_sideways(extra):
+    data = cad_data()                           # kesitler: x = 15, 100, 120, 185, 215, 260
+    data["fatigue"]["sections"] += [{"name": f"Ek kesit {x}", "x_mm": x, "notch": "segman kanalı", "beta_k": 1.5}
+                                    for x in extra if x != 100]
+    inp, _, fres, sres, _ = run(data)
+    fig, ax = build_profile_figure(inp, fres, sres)
+    fig.canvas.draw()
+    labels = sorted((t for t in ax.texts if t.get_rotation() == 90), key=lambda t: t.get_position()[0])
+    boxes = [t.get_window_extent() for t in labels]
+    frame = ax.get_window_extent()
+    assert all(a.x1 < b.x0 for a, b in zip(boxes, boxes[1:]))
+    assert boxes[0].x0 >= frame.x0 and boxes[-1].x1 <= frame.x1
+    sections = sorted(fres.sections, key=lambda s: s.section.x)         # sıra değişmez
+    assert [t.get_text() for t in labels] == [f"{s.section.name} · {s.status}" for s in sections]
+    lines = [line for line in ax.lines if line.get_linestyle() == "--"]
+    for s, t in zip(sections, labels):          # çizgi kesitten başlar, etiketinde biter
+        x, place = 1000 * s.section.x, t.get_position()[0]
+        assert any(line.get_xdata()[0] == pytest.approx(x) and line.get_xdata()[-1] == pytest.approx(place)
+                   for line in lines), s.section.name
+        if all(abs(x - 1000 * o.section.x) > 25 for o in sections if o is not s):
+            assert place == pytest.approx(x)    # kalabalık olmayan yerde etiket kaymaz
+    plt.close(fig)

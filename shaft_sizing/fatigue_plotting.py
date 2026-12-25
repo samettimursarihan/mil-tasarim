@@ -119,6 +119,33 @@ def _separate_downwards(fig, ax, labels: list, gap: float = 2.0) -> None:
         placed.append(box)
 
 
+def _separate_sideways(ax, marks: list, gap: float = 3.0) -> None:
+    """Üst üste binen dikey kesit etiketlerini yana açar; kayan etiketin çizgisi üst ucunda ona doğru kırılır.
+
+    marks: (çizgi, etiket). Etiketler yerlerinden olabildiğince az kayar, eksenin dışına çıkmaz.
+    """
+    marks = sorted(marks, key=lambda m: m[1].get_position()[0])
+    pixel = 1 / (ax.transData.transform((1, 0))[0] - ax.transData.transform((0, 0))[0])     # 1 pikselin veri karşılığı
+    step = (max(t.get_window_extent().width for _, t in marks) + gap) * pixel
+    groups: list = []       # yan yana dizilen etiketler: (ilkinin yeri, sayısı)
+    for _, text in marks:
+        first, count = text.get_position()[0], 1
+        while groups and groups[-1][0] + groups[-1][1] * step > first:
+            before, n = groups.pop()
+            first, count = (n * before + count * (first - n * step)) / (n + count), n + count
+        groups.append((first, count))
+    places = [first + i * step for first, count in groups for i in range(count)]
+    lo, hi = ax.get_xlim()
+    places = [max(p, lo + (i + 0.5) * step) for i, p in enumerate(places)]
+    places = [min(p, hi - (len(places) - i - 0.5) * step) for i, p in enumerate(places)]
+    for (line, text), place in zip(marks, places):
+        x, y = text.get_position()
+        if abs(place - x) > 1e-6:
+            bottom, top = line.get_ydata()
+            line.set_data([x, x, place], [bottom, top - 5, top])
+            text.set_position((place, y))
+
+
 def plot_profile(inp: ShaftInput, fres: FatigueResult, path: str | Path, selection=None,
                  overall: str | None = None) -> Path:
     """Kademeli mil profilini PNG olarak kaydeder."""
@@ -216,13 +243,14 @@ def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None, o
 
     # Kritik kesitler: dikey etiket, çizgi etiketin altında biter
     top = max(gd / 2, d_max / 2) + 6
+    marks = []              # (kesit çizgisi, etiketi)
     for sec in fres.sections:
         x = sec.section.x * MM
         color = _status_color(sec.status)
-        ax.plot([x, x], [-sec.diameter * MM / 2 - 2, top], color=color, lw=1, ls="--", zorder=5)
+        line, = ax.plot([x, x], [-sec.diameter * MM / 2 - 2, top], color=color, lw=1, ls="--", zorder=5)
         ax.plot([x], [sec.diameter * MM / 2], marker="o", ms=7, color=color, mec="white", mew=1.5, zorder=6)
-        ax.text(x, top + 2, f"{sec.section.name} · {sec.status}",
-                rotation=90, ha="center", va="bottom", fontsize=8.5, color=color)
+        marks.append((line, ax.text(x, top + 2, f"{sec.section.name} · {sec.status}",
+                                    rotation=90, ha="center", va="bottom", fontsize=8.5, color=color)))
 
     ax.set_xlim(x0 - 15, x1 + 15)
     ax.set_ylim(-max(gd / 2, d_max / 2) - 30, top + 40)
@@ -239,6 +267,7 @@ def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None, o
     if not inp.basic:
         _separate_downwards(fig, ax, below)
     _fit_labels_vertically(fig, ax)
+    _separate_sideways(ax, marks)
     return fig, ax
 
 
