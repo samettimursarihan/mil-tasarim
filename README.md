@@ -240,10 +240,11 @@ teorisi l/d = 3 için sehmi %19 düşük, kritik devri %11 yüksek verir.
 
 ### İkinci programla karşılaştırma
 
-Aynı yöntem ayrı bir programda ikinci kez yazıldı ve rastgele üretilen 7.801 milde sonuçlar
-karşılaştırıldı: kuvvetler, iç kuvvetler, çap, yorulma emniyeti, rulman ve feder seçimi, omuz
-kontrolü, sehim, eğim, ilk üç kritik devir, burulma ve genel sonuç. Kararlar ve seçilen parçalar
-hep aynı çıktı, sayılardaki fark %0,1'in altında kaldı. İkinci program bu depoda yoktur.
+Aynı yöntem ayrı bir programda ikinci kez yazıldı ve rastgele üretilen 8.956 milde sonuçlar
+karşılaştırıldı: kuvvetler, iç kuvvetler, çap, otomatik βk, yorulma emniyeti, rulman ve feder seçimi,
+sıkı geçme, kamalı mil, montaj, omuz kontrolü, sehim, eğim, ilk üç kritik devir, burulma ve genel
+sonuç. Kararlar ve seçilen parçalar hep aynı çıktı, sayılardaki fark %0,1'in altında kaldı. İkinci
+program bu depoda yoktur.
 
 ### Testler
 
@@ -325,7 +326,7 @@ shaft shoulder to rest on, and optionally checks stiffness (deflection, slope, f
 speeds, twist) using Timoshenko beam elements. For plain shafts with l/d from 3 to 10, the results
 agree with a separate 3D linear elasticity calculation within 1% for deflection and 0.5% for the
 first critical speed. A separately written second program gave the same decisions, and values within
-0.1%, on 7,801 random shafts. The tool has a Streamlit interface and a command line, and exports a
+0.1%, on 8,956 random shafts. The tool has a Streamlit interface and a command line, and exports a
 PDF calculation report and a STEP model. The interface and reports are in Turkish. Bearings are
 treated as rigid; gyroscopic effects, buckling and the effect of the axial force on deflection are
 ignored; shoulder height, retaining rings and nuts are not sized. For educational use only: real
