@@ -17,13 +17,13 @@ import numpy as np
 from shaft_sizing.cad_model import CadError, import_cadquery
 from shaft_sizing.report import fmt
 
-from .body import keyway_size, net_area
+from .body import bore_reach, keyway_size, net_area
 from .models import GEAR_NAMES, GearPairInput, GearPairResult, Pair
 from .profile import ToothProfile, gear_center, mesh_rotation, tooth_profile
 
 CURVE_POINTS = 16                # spline'ın geçtiği nokta sayısı, eğri başına
 VOLUME_TOL = 1e-4                # hacmin, profil alanından bulunana göre izin verilen sapması
-NO_ARC = 1e-9                    # [rad] bundan kısa dip yayı çizilmez
+SHORT_ARC = 1e-4                 # [mm] bundan kısa baş ya da dip yayı çizilmez, komşu eğriler uç uca getirilir
 ASSEMBLY_NAME, PART_NAMES = "disli_cifti", ("pinyon", "cark")
 INTERFERENCE = "Girişim var; modelde dişler birbirinin içine girer."
 
@@ -39,7 +39,12 @@ class GearModelResult:
 def _outline_wire(cq, profile: ToothProfile, teeth: int, rotation: float):
     """Dişlinin çevresi: her dişte dip yayı, dip eğrisi, evolvent, baş yayı, evolvent, dip eğrisi."""
     pitch = 2 * math.pi / teeth
-    root = profile.fillet[-1, 1]                     # dip eğrisinin diş dibi dairesine değdiği ψ
+    flank, fillet = profile.flank.copy(), profile.fillet.copy()
+    if profile.tip_radius * 2 * flank[0, 1] < SHORT_ARC:
+        flank[0, 1] = 0.0
+    if profile.root_radius * (pitch - 2 * fillet[-1, 1]) < SHORT_ARC:
+        fillet[-1, 1] = pitch / 2
+    tip, root = flank[0, 1], fillet[-1, 1]           # baş yayının ve dip yayının başladığı ψ
 
     def vector(radius: float, angle: float):
         return cq.Vector(radius * math.cos(angle), radius * math.sin(angle), 0)
@@ -53,10 +58,11 @@ def _outline_wire(cq, profile: ToothProfile, teeth: int, rotation: float):
     edges = []
     for k in range(teeth):
         axis = rotation + k * pitch
-        edges += [curve(profile.fillet[::-1], axis, -1), curve(profile.flank[::-1], axis, -1),
-                  arc(profile.tip_radius, axis - profile.flank[0, 1], axis + profile.flank[0, 1]),
-                  curve(profile.flank, axis, 1), curve(profile.fillet, axis, 1)]
-        if pitch / 2 - root > NO_ARC:
+        edges += [curve(fillet[::-1], axis, -1), curve(flank[::-1], axis, -1)]
+        if tip:
+            edges.append(arc(profile.tip_radius, axis - tip, axis + tip))
+        edges += [curve(flank, axis, 1), curve(fillet, axis, 1)]
+        if root < pitch / 2:
             edges.append(arc(profile.root_radius, axis + root, axis + pitch - root))
     return cq.Wire.assembleEdges(edges)
 
@@ -100,9 +106,12 @@ def check_volume(name: str, volume: float, expected: float) -> None:
 def _check_buildable(inp: GearPairInput, r: GearPairResult | None) -> None:
     if r is None:
         raise CadError("Serideki hiçbir modül yetmediği için STEP modeli üretilemez.")
-    for name, rim in zip(GEAR_NAMES, r.rim):
-        if rim is not None and rim <= 0:
-            raise CadError(f"STEP modeli üretilemez: {name} deliği ya da feder yuvası diş dibine ulaşıyor (sR ≤ 0). Deliği "
+    for name, rim, bore, keyway, df in zip(GEAR_NAMES, r.rim, inp.bore, inp.keyway, r.df):
+        if rim is None:
+            continue
+        reason = "(sR ≤ 0)" if rim <= 0 else "(yuvanın köşesinde)" if bore_reach(bore, keyway) >= df / 2 else ""
+        if reason:
+            raise CadError(f"STEP modeli üretilemez: {name} deliği ya da feder yuvası diş dibine ulaşıyor {reason}. Deliği "
                            "küçültün ya da modülü büyütün.")
 
 
@@ -121,14 +130,19 @@ def create_gear_step(inp: GearPairInput, r: GearPairResult | None, path: str | P
     """İki dişliyi kavrama konumunda, adlı parçalar olarak tek STEP dosyasına yazar."""
     _check_buildable(inp, r)
     cq = import_cadquery()
-    assembly = cq.Assembly(name=ASSEMBLY_NAME)
-    volumes = []
-    for i, part in enumerate(PART_NAMES):
-        solid = build_gear(inp, r, i)
-        volumes.append(solid.Volume())
-        assembly.add(solid, name=part, loc=cq.Location(cq.Vector(*gear_center(r, i), 0)))
     path = Path(path)
-    _export(assembly, path)
+    volumes = []
+    try:
+        assembly = cq.Assembly(name=ASSEMBLY_NAME)
+        for i, part in enumerate(PART_NAMES):
+            solid = build_gear(inp, r, i)
+            volumes.append(solid.Volume())
+            assembly.add(solid, name=part, loc=cq.Location(cq.Vector(*gear_center(r, i), 0)))
+        _export(assembly, path)
+    except (CadError, OSError):
+        raise
+    except Exception as exc:         # OpenCASCADE hataları
+        raise CadError(f"STEP modeli üretilemedi: CAD çekirdeği hata verdi ({type(exc).__name__}).") from exc
     masses = tuple(v * 1e-9 * m.density for v, m in zip(volumes, inp.materials))
     warnings = (INTERFERENCE,) if any(n.code.startswith("interference") for n in r.notices) else ()
     return GearModelResult(path, (volumes[0], volumes[1]), (masses[0], masses[1]), warnings)

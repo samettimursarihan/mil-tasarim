@@ -49,7 +49,8 @@ python -m gear_sizing examples/disli/delikli.yaml --pdf --step   # çizimler, ST
 tasarım dosyasının adıdır.
 
 Çıkış kodu, sonuç YETERSİZ olsa da 0'dır; girdi hatasında ve yapılamayan çiftte 1'dir.
-STEP modeli üretilemezse neden yazılır ve kod 1 olur; istenmişse PDF yine yazılır.
+Dosya yazılamazsa da 1'dir. STEP modeli üretilemezse neden yazılır ve kod 1 olur;
+istenmişse PDF yine yazılır.
 
 Belgede 1 pinyonu (küçük dişli), 2 çarkı gösterir. Uzunluklar mm, kuvvetler N,
 gerilmeler MPa'dır.
@@ -439,7 +440,8 @@ arasındadır. Helis dişlide pinyon sağ, çark sol helistir; genişlik boyunca
 b·tanβ/(d/2)'dir. Delik gerçek silindirdir, feder yuvası +y yönündedir. Eğriler profil
 noktalarından geçen spline'dır (eğri başına 16 nokta). Her dişli tek ve geçerli bir katı
 değilse ya da hacmi A_net·b'den 10⁻⁴'ten (oran) çok sapıyorsa dosya yazılmaz, hata verilir.
-Modül seçilemediyse ya da sR ≤ 0 ise model yoktur. Girişim uyarısı olan çiftte modeldeki
+Modül seçilemediyse, sR ≤ 0 ise ya da yuvanın köşesi diş dibi dairesini aşıyorsa model
+yoktur. Girişim uyarısı olan çiftte modeldeki
 dişler birbirinin içine girer; bu ayrıca yazılır.
 
 **PDF raporu.** Girdiler, numaralı hesap bölümleri, özet, çizimler, varsayımlar ve

@@ -16,13 +16,15 @@ if TYPE_CHECKING:
 def create_plots(design: GearDesign, out_dir: str | Path, stem: str) -> list[tuple[str, Path]]:
     """PNG'leri yazar; (başlık, dosya) listesi döndürür. Modül seçilemediyse çizim yoktur."""
     from .plotting import plot_mesh, plot_pair, plot_root
+    plots = (("Dişli çifti (enine kesit)", plot_pair, "cift"), ("Kavrama ayrıntısı", plot_mesh, "kavrama"),
+             ("Diş dibi kesiti", plot_root, "dis_dibi"))
+    files = [Path(out_dir) / f"{stem}_{name}.png" for *_, name in plots]
     if design.result is None:
+        for path in files:
+            path.unlink(missing_ok=True)     # önceki çalıştırmanın çizimleri yeni sonuç sanılmasın
         return []
-    out, args = Path(out_dir), (design.inp, design.result)
     with _PLOT_LOCK:
-        return [("Dişli çifti (enine kesit)", plot_pair(*args, out / f"{stem}_cift.png")),
-                ("Kavrama ayrıntısı", plot_mesh(*args, out / f"{stem}_kavrama.png")),
-                ("Diş dibi kesiti", plot_root(*args, out / f"{stem}_dis_dibi.png"))]
+        return [(title, plot(design.inp, design.result, path)) for (title, plot, _), path in zip(plots, files)]
 
 
 def write_pdf(design: GearDesign, images: list[tuple[str, Path]], path: str | Path,

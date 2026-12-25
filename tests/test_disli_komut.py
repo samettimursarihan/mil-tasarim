@@ -108,6 +108,23 @@ def test_pdf_is_written_even_without_a_model(folder, capsys, fake_step, name, re
     assert ("Modül seçilemediği için çizim yok." in captured.out) == (not plots)
 
 
+def test_old_files_are_not_mistaken_for_the_result(folder, capsys, fake_step):
+    """Model ya da çizim üretilemiyorsa önceki çalıştırmanınkiler klasörde kalmaz."""
+    assert main([write(folder, case("G1")), "--step"]) == 0
+    assert names(folder / "cikti") == ["çift_cift.png", "çift_dis_dibi.png", "çift_disli.step", "çift_kavrama.png"]
+    assert main([write(folder, case("G3")), "--step"]) == 1
+    assert names(folder / "cikti") == ["çift_cift.png", "çift_dis_dibi.png", "çift_kavrama.png"]
+    assert main([write(folder, case("D14")), "--step"]) == 1
+    assert names(folder / "cikti") == []
+
+
+def test_unwritable_file_is_a_turkish_error(folder, capsys):
+    (folder / "dolu").write_text("klasör değil")
+    assert main([str(EXAMPLES / "duz.yaml"), "--output-dir", "dolu"]) == 1
+    captured = capsys.readouterr()
+    assert captured.err.startswith("HATA: Dosya yazılamadı: ") and "dolu" in captured.err
+
+
 def test_missing_cadquery_is_told_before_the_calculation(folder, capsys, monkeypatch):
     def missing():
         raise CadError("cadquery yok")

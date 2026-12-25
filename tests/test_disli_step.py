@@ -14,6 +14,9 @@ VOLUMES = {"duz": (83504.5, 785908.7), "helis": (226901.0, 2015247.7), "modul": 
            "delikli": (45978.7, 1043048.1)}
 
 
+SHARP_TIP = 1.1275915973709587             # z = 14'te diş başının sivrildiği x
+
+
 def solids_of(path):
     return cq.importers.importStep(str(path)).solids().vals()
 
@@ -117,6 +120,32 @@ def test_no_model_without_a_body(tmp_path):
     with pytest.raises(CadError, match="pinyon deliği ya da feder yuvası diş dibine ulaşıyor"):
         create_gear_step(broken.inp, broken.result, tmp_path / "a.step")
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("gap", [1e-10, 1e-8, 1e-6, 1e-5, 1e-4])
+def test_very_short_arcs(gap):
+    """Takım ucu tam yuvarlağa, pinyonun başı sivriye çok yakın: dip ve baş yayları neredeyse yok."""
+    pair = design(changed(example("duz"), tool={"tip_radius": 0.4719106158290616 - gap}, teeth=[14, 61],
+                          profile_shift=[SHARP_TIP - gap, 0]))
+    for i in (0, 1):
+        build_gear(pair.inp, pair.result, i)
+
+
+def test_keyway_corner_through_the_root(tmp_path):
+    """sR > 0 olsa da yuvanın köşesi diş dibini aşabilir."""
+    pair = design(changed(example("duz"), module_mm=2, teeth=[20, 40], bore_mm=[28.2, 0], keyway=[True, False]))
+    assert pair.result.rim[0] == pytest.approx(0.1)
+    with pytest.raises(CadError, match=r"pinyon deliği ya da feder yuvası diş dibine ulaşıyor \(yuvanın köşesinde\)"):
+        create_gear_step(pair.inp, pair.result, tmp_path / "a.step")
+
+
+def test_kernel_error_is_a_turkish_message(monkeypatch, tmp_path):
+    def broken(*_):
+        raise RuntimeError("StdFail_NotDone")
+    monkeypatch.setattr(cad_model, "build_gear", broken)
+    pair = design(case("duz"))
+    with pytest.raises(CadError, match=r"CAD çekirdeği hata verdi \(RuntimeError\)"):
+        create_gear_step(pair.inp, pair.result, tmp_path / "a.step")
 
 
 def test_separate_process(tmp_path):

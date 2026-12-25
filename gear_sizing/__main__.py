@@ -27,10 +27,12 @@ def main(argv: list[str] | None = None) -> int:
         return _run(args)
     except ValueError as exc:            # InputError, DesignError ve CadError da ValueError'dur
         return _error(exc)
+    except OSError as exc:
+        return _error(f"Dosya yazılamadı: {exc.filename or exc}. Dosya başka bir programda açıksa kapatın, klasörü denetleyin.")
 
 
-def _error(exc: Exception) -> int:
-    print(f"HATA: {exc}", file=sys.stderr)
+def _error(message: object) -> int:
+    print(f"HATA: {message}", file=sys.stderr)
     return 1
 
 
@@ -60,8 +62,10 @@ def _run(args: argparse.Namespace) -> int:
 
     model = failure = None
     if args.step:
+        target = out_dir / f"{stem}_disli.step"
+        target.unlink(missing_ok=True)   # eski dosya yeni sonuç sanılmasın
         try:
-            model = create_gear_step(inp, design.result, out_dir / f"{stem}_disli.step")
+            model = create_gear_step(inp, design.result, target)
         except CadError as exc:          # model yoksa da istenen PDF yazılır
             failure = exc
         else:

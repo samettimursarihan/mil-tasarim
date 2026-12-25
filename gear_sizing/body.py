@@ -25,6 +25,11 @@ def keyway_depth(bore: float, keyway: bool) -> float:
     return keyway_size(bore)[1] if keyway else 0.0
 
 
+def bore_reach(bore: float, keyway: bool) -> float:
+    """Deliğin merkezden en uzak noktası: feder yuvası varsa yuvanın köşesi."""
+    return math.hypot(bore / 2 + keyway_size(bore)[1], keyway_size(bore)[0] / 2) if keyway else bore / 2
+
+
 def rim_thickness(root_diameter: float, bore: float, keyway: bool) -> float | None:
     """sR: delik (varsa yuvanın tabanı) ile diş dibi arasında kalan kalınlık; deliksiz dişlide None."""
     return (root_diameter - bore) / 2 - keyway_depth(bore, keyway) if bore else None
