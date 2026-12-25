@@ -80,6 +80,8 @@ CSS = """<style>
 [data-testid="stFileUploaderDropzoneInstructions"] span::after {content: "ya da buraya sürükleyin"; font-size: .875rem;}
 [data-testid="stSidebar"] [role="tablist"] {gap: .4rem;}
 [data-testid="stSidebar"] [role="tab"] p {font-size: .7rem;}
+[data-testid="stSidebar"] [data-testid="stTabs"] {container: sekmeler / inline-size;}
+@container sekmeler (min-width: 32.5rem) {[data-testid="stTabsScrollRight"] {display: none;}}
 [data-testid="stMetricValue"] {font-size: 1.4rem;}
 </style>"""
 
