@@ -902,6 +902,21 @@ def test_element_type_renames_the_press_fit(quick, at):
     assert value(at, "gear_press_name") == "Dişli sıkı geçmesi" and not at.error
 
 
+def test_shaft_modulus_without_masses(quick, at):
+    """Kütle eksikken yazılan E sıkı geçmeye ulaşmaz; arayüz bunu söyler."""
+    at.selectbox(key="example").set_value("siki_gecme").run()
+    note = "Kütleler girilene kadar sıkı geçme hesabında mil için yazdığınız E ve yoğunluk kullanılmaz; 210 GPa ve 7850 " \
+        "kg/m³ alınır."
+    type_in(at, "g_gpa", "38,5")
+    type_in(at, "e_gpa", "100")
+    assert analysis(at).sres.press_fits[0].shaft.e_modulus == pytest.approx(100e9) and note not in [i.value for i in at.info]
+    type_in(at, "gear_mass_kg", "")
+    assert not at.error and note in [i.value for i in at.info] and MASSES_NEEDED in [i.value for i in at.info]
+    assert analysis(at).sres.press_fits[0].shaft.e_modulus == pytest.approx(210e9)
+    choose(at, "gear_joint", "Yok")
+    assert note not in [i.value for i in at.info] and MASSES_NEEDED in [i.value for i in at.info]
+
+
 def test_automatic_notch_factor_in_the_table(quick, at, downloads):
     at.selectbox(key="example").set_value("tasarim_rijitlik").run()
     index = next(i for i, s in enumerate(example("tasarim_rijitlik")["fatigue"]["sections"]) if "feder" in s["notch"])

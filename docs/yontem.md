@@ -772,7 +772,8 @@ Kapatmak için açılan komut penceresini kapatın.
   "Kayma etkisini hesaba kat" anahtarı açık gelir; dosyaya yalnız kapatılırsa yazılır.
 - **Mil-göbek bağlantısı:** "Rulman ve göbek" sekmesinde her eleman için Yok, Feder ya da Sıkı geçme seçilir. Yalnız
   seçilenin alanları görünür; öbürüne yazılanlar silinmez. Göbeğin malzemesi ve pürüzler "Malzeme ve pürüzler"
-  bölümündedir; dosyaya yalnız varsayılandan farklıysa yazılır.
+  bölümündedir; dosyaya yalnız varsayılandan farklıysa yazılır. Rijitlik açık ama kütleler boşsa milin yazılan E'si ve
+  yoğunluğu geçme hesabında da kullanılmaz; ekranda bir not bunu söyler.
 - **Otomatik βk:** "Kritik kesitler" tablosunda βk hücresine "otomatik" yazılır; dosyada `auto` olarak durur.
 - **Serbest yatağın rulmanı:** "Rulman ve göbek" sekmesinden seçilir: bilyalı ya da silindirik
   makaralı (NU). Dosyaya yalnız makaralıysa yazılır.

@@ -264,6 +264,9 @@ def _print_chosen(out, p: PressFitResult, c: FitCandidate) -> None:
     out("    Göbek sıcaklığı t = 20 + (U_maks + d/1000)/(α_G·d)")
     out(f"                      = 20 + ({fmt(c.u_max * MM, 3)} + {d}/1000)/({num(s.hub_expansion * 1e6)}·10⁻⁶·{d}) = "
         f"{fmt(c.temperature, 1)} °C")
+    for kind, text in (("UYARI", p.heat_warning), ("Not", p.heat_note)):
+        if text is not None:
+            out(f"    {kind}: {text}")
     out(f"    Presleme kuvveti F_pres = π·d·b·μ·p_maks = π·{d}·{b}·{mu}·{fmt(c.p_max * MPA)} = {fmt(c.press_force, 0)} N "
         f"= {fmt(c.press_force / 1e3)} kN")
 

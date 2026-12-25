@@ -413,6 +413,8 @@ def test_temperature_limits(expansion, kind):
         assert f"{t:.0f} °C'ye" in found[0].text and "350, ıslah çeliği 300" in found[0].text
     if kind == "UYARI":
         assert "Presle takın, mili de soğutun ya da daha gevşek geçme seçin." in found[0].text
+    shown = [line.strip() for line in lines_of(print_selection_report, a.inp, a.sres) if "DIN 7190" in line]
+    assert shown == [f"{'Not' if n.kind == 'NOT' else n.kind}: {n.text}" for n in found]      # terminalde de yazılır
 
 
 # ------------------------------------------------------------------ kapsam ve uyuşmazlık uyarıları

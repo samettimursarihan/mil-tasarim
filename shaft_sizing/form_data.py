@@ -497,6 +497,11 @@ def _table(rows: list[dict[str, Any]], title: str, columns: dict[str, str],
     return result
 
 
+# Kütleler eksikken 'stiffness' bloğu yazılmadığı için milin E'si ve yoğunluğu sıkı geçmeye de ulaşmaz
+SHAFT_VALUES_UNUSED = ("Kütleler girilene kadar sıkı geçme hesabında mil için yazdığınız E ve yoğunluk kullanılmaz; "
+                       "210 GPa ve 7850 kg/m³ alınır.")
+
+
 def _lines(text: str) -> list[str]:
     return [line.strip() for line in (text or "").splitlines() if line.strip()]
 

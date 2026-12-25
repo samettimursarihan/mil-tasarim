@@ -639,6 +639,8 @@ def main() -> None:
                               "application/yaml", key="get_yaml", on_click="ignore", width="stretch")
     if result["analysis"].stiffness_pending:
         st.info(fd.masses_needed(element_names(result["analysis"].inp)))
+        if result["analysis"].inp.press_fits:
+            st.info(fd.SHAFT_VALUES_UNUSED)
     if (order := bearing_order_note(result["analysis"].inp)) is not None:
         st.info(order)
     # Üst bölüm ve sekmeler, yeni üretilen STEP'in uyarılarını da göstersin diye dosyalardan sonra dolar
