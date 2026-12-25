@@ -100,6 +100,7 @@ konumuyla taşınır: sağdaki yatak sabit seçildiyse yine sağdaki yatak sabit
 | `shaft_sizing/report.py` | Terminal raporu |
 | `shaft_sizing/plotting.py` | Diyagramlar (PNG) |
 | `shaft_sizing/force_plotting.py` | Kuvvet şeması (PNG) |
+| `shaft_sizing/pdf_base.py` | PDF raporlarının ortak parçaları (mil ve dişli) |
 
 Hesap fonksiyonları (`solve_reactions`, `compute_distributions`, `analyze_loads`) kuvvetleri ve
 torkları liste olarak alır; `build_loads` elemanları ve ek kuvvetleri bu listelere çevirir.
