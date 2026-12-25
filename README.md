@@ -124,7 +124,7 @@ Grafikler sekmesi, ara mil:
 ### Ders ve sınav sorularıyla karşılaştırma
 
 Kaynaklardaki sorular programla çözülüp kaynaktaki cevaplarla karşılaştırıldı:
-33 soruda 108 değer; en büyük fark %0,69.
+34 soruda 109 değer; en büyük fark %0,91.
 Testlerde izin verilen sınır %1'dir ([tests/test_ders_sorulari.py](tests/test_ders_sorulari.py)).
 
 | Kaynak | Soru | Karşılaştırılan büyüklük | En büyük fark (%) |
@@ -134,6 +134,7 @@ Testlerde izin verilen sınır %1'dir ([tests/test_ders_sorulari.py](tests/test_
 | Gediktaş | 3.5.3 | yüzey basıncı, kayma momenti, ısıtma sıcaklığı | 0,50 |
 | Gediktaş | 3.5.4 | gerekli basınç, gerekli sıkılık, ısıtma sıcaklığı | 0,38 |
 | Gediktaş | 3.5.10 | yüzey basıncı | 0,02 |
+| Gediktaş | 3.7.2.10 | yan yüzey basıncı | 0,91 |
 | Gediktaş | 4.1 | tork, Ft, Fr, yatak tepkileri, moment | 0,12 |
 | Gediktaş | 4.2 | tork, Ft, Fr, moment, eğilme gerilmesi, kayma gerilmesi | 0,16 |
 | Gediktaş | 4.3 | yatak tepkileri, moment | 0,02 |

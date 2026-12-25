@@ -26,7 +26,7 @@ from shaft_sizing.bearings import (
 from shaft_sizing.calculations import analyze_loads, analyze_shaft, torque_at
 from shaft_sizing.fatigue import mean_equivalent_stress, pre_diameter
 from shaft_sizing.input_loader import parse_input
-from shaft_sizing.models import BearingSpec, PointForce, PointTorque, PressFitInput, ShaftStep
+from shaft_sizing.models import BearingSpec, PointForce, PointTorque, PressFitInput, ShaftStep, SplineInput
 from shaft_sizing.pipeline import Analysis
 from shaft_sizing.press_fit import (
     ROOM_TEMPERATURE,
@@ -36,6 +36,7 @@ from shaft_sizing.press_fit import (
     mounting_temperature,
     select_press_fit,
 )
+from shaft_sizing.spline import select_spline
 from shaft_sizing.stiffness import build_beam, natural_frequencies, solve_deflection, twist_segments
 
 REL = 0.01
@@ -446,6 +447,16 @@ def elemanlar_kucuk_disli():
     p = press_fit(75, 125, 60, 0.13, 2, torque, roughness_loss=10)
     return [("tork", torque, 119.37), ("gerekli basınç", p.p_required / 1e6, 3.464),
             ("gerekli sıkılık", p.z_required * 1e6, 3.87), ("gerekli sıkılık", p.u_required * 1e6, 13.87)]
+
+
+# ------------------------------------------------------------------ kamalı mil
+
+@question(GEDIKTAS, "3.7.2.10")
+def gediktas_3_7_2_10():
+    spec = SplineInput("Kamalı mil", 1, hub_width=0.055, p_allow=60e6)       # içten merkezleme: yükü kamaların 3/4'ü taşır
+    s = select_spline(spec, 0.0, 292.2, (ShaftStep(-0.5, 0.5, 0.042),))
+    assert s.profile.name == "8×36×42"
+    return [("yan yüzey basıncı", s.pressure / 1e6, 15)]       # kaynak iki haneye yuvarlamış
 
 
 # ------------------------------------------------------------------ testler ve README tablosu
