@@ -13,20 +13,21 @@ from gear_sizing import __main__ as cli
 from gear_sizing.formatting import plain, significant
 from gear_sizing.geometry import involute
 from gear_sizing.report import CANDIDATE_COLUMNS, candidate_rows, geometry_rows, print_gear_report, summary_rows
-from tests.disli_ornekleri import CASES, EXAMPLE_NAMES, EXAMPLES, case, changed, design, example, gear
+from tests.disli_ornekleri import BODY_CASES, CASES, EXAMPLE_NAMES, EXAMPLES, case, changed, design, example, gear
 from tests.test_rapor_satirlari import joined, left_side, right_side
 
-ALL = (*EXAMPLE_NAMES, *CASES)
+ALL = (*EXAMPLE_NAMES, *CASES, *BODY_CASES)
 
 # ------------------------------------------------------------------ satır denetimi
 
-UNITS = {"mm": 1, "µm": 1, "MPa": 1, "√MPa": 1, "N": 1, "N/mm": 1, "N·mm": 1, "N·m": 1e3, "m/s": 1, "d/dk": 1, "rad": 1}
+UNITS = {"mm": 1, "µm": 1, "MPa": 1, "√MPa": 1, "N": 1, "N/mm": 1, "N·mm": 1, "N·m": 1e3, "m/s": 1, "d/dk": 1, "rad": 1,
+         "kg": 1}
 UNIT = re.compile(r"\s(" + "|".join(sorted(map(re.escape, UNITS), key=len, reverse=True)) + r")$")
 FUNCTIONS = {"sin": math.sin, "cos": math.cos, "tan": math.tan, "asin": math.asin, "acos": math.acos, "atan": math.atan,
-             "inv": involute, "lg": math.log10, "sqrt": math.sqrt, "max": max, "min": min, "pi": math.pi,
+             "inv": involute, "lg": math.log10, "ln": math.log, "sqrt": math.sqrt, "max": max, "min": min, "pi": math.pi,
              "deg": math.radians(1)}
 NUMBER = re.compile(r"\d+(?:,\d+)?")
-NUMERIC = re.compile(r"(?:asin|acos|atan|sin|cos|tan|inv|lg|max|min|[\d\s,;+\-−·/^()\[\]°π√⁰¹²³⁴⁵⁶⁷⁸⁹])+")
+NUMERIC = re.compile(r"(?:asin|acos|atan|sin|cos|tan|inv|lg|ln|max|min|[\d\s,;+\-−·/^()\[\]°π√⁰¹²³⁴⁵⁶⁷⁸⁹])+")
 SUPERSCRIPT = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
 CONSTANTS = {"0,0002", "0,0193", "0,0087"}      # formül sabitleri: yuvarlanmış değil
 
@@ -149,7 +150,7 @@ def titles(lines):
     return [a for a, b in zip(lines, lines[1:]) if b and set(b) == {"-"}]
 
 
-NUMBERS_WITH_MODULE = ["1.", "3.", "4.", "5.", "6.", "7.", "8.", "9.", "10."]
+NUMBERS_WITH_MODULE = ["1.", "2.", "3.", "4.", "5.", "6.", "7.", "8.", "9."]
 
 
 def test_sections_and_last_line():
@@ -157,7 +158,7 @@ def test_sections_and_last_line():
     assert [t.split()[0] for t in titles(lines)] == NUMBERS_WITH_MODULE
     assert lines[-1] == "SONUÇ: UYGUN"
     auto = report(example("modul"))
-    assert [t.split()[0] for t in titles(auto)] == ["1.", "2.", *NUMBERS_WITH_MODULE[1:]] and auto[-1] == "SONUÇ: UYGUN"
+    assert [t.split()[0] for t in titles(auto)] == [*NUMBERS_WITH_MODULE, "10."] and auto[-1] == "SONUÇ: UYGUN"
     nothing = report(case("D14"))
     assert [t.split()[0] for t in titles(nothing)] == ["1.", "2."] and nothing[-1] == "SONUÇ: YETERSİZ"
     assert report(case("D4"))[-5:] == [
@@ -217,7 +218,7 @@ def test_tables():
 
 
 def test_values_for_the_shaft_design():
-    lines = section(report(example("helis")), "5. Kuvvetler")
+    lines = section(report(example("helis")), "4. Kuvvetler")
     rows = {line.split()[0]: line.split()[1:] for line in lines[-3:]}
     assert rows == {"pitch_diameter_mm": ["78,9610", "241,0390"], "pressure_angle_deg": ["20,5145", "20,5145"],
                     "helix_angle_deg": ["15,0510", "15,0510"]}

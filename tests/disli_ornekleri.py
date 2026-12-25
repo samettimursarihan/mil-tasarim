@@ -8,7 +8,7 @@ from gear_sizing.design import design_pair
 from gear_sizing.input_loader import parse_gear_input
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "disli"
-EXAMPLE_NAMES = ("duz", "helis", "modul")
+EXAMPLE_NAMES = ("duz", "helis", "modul", "delikli")
 
 
 def example(name):
@@ -82,5 +82,16 @@ CASES = {
 }
 
 
+# Gövdenin hesap dalları, duz.yaml'da değişen alanlarla: ince, yetersiz (sR ≤ 0,5·h) ve diş dibine ulaşan delik
+BODY_CASES = {
+    "G1": {"bore_mm": [30, 45], "keyway": [True, False]},
+    "G2": {"power_kw": 8, "bore_mm": [42, 45], "keyway": [True, False]},
+    "G3": {"bore_mm": [52.5, 0]},
+    "G4": {"bore_mm": [0, 40], "keyway": [False, True]},
+}
+
+
 def case(name):
+    if name in BODY_CASES:
+        return changed(example("duz"), **BODY_CASES[name])
     return example(name) if name in EXAMPLE_NAMES else gear(CASES[name])

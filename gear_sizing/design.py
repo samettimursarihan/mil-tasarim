@@ -8,6 +8,7 @@ from dataclasses import fields
 
 from shaft_sizing.report import fmt
 
+from .body import MIN_RIM, RIM_FAIL, RIM_THIN, THIN_RIM, gear_mass, rim_state
 from .formatting import plain
 from .geometry import pair_geometry
 from .models import (
@@ -28,6 +29,7 @@ from .models import (
     Pair,
     RootStress,
 )
+from .profile import gear_area
 from .strength import MIN_LINE_LOAD, flank_stress, load_factors, low_load_rule, pair_forces, root_stress
 from .tables import MODULE_SERIES, width_ratio_limit
 
@@ -35,16 +37,23 @@ UNDERCUT_TOL = 0.02              # x, x_min'in bu kadar altına inebilir
 THIN_TIP_HARDENED, THIN_TIP = 0.4, 0.25          # en küçük diş başı kalınlığı [mn'in katı]
 NOTCH_RANGE = (1.0, 8.0)         # YSa formülünün geçerli olduğu qs
 MIN_TOTAL_CONTACT = 1.1          # εα + εβ
+MAX_PROFILE_CONTACT = 2.0        # εαn; üstünde aynı anda üç diş çifti kavrar
 NORMAL_ANGLE_RANGE = (15.0, 25.0)    # αwn [°]
 SAFE_REVERSING_ROOT = 2.0
 TOL = 1e-9
 
 
-def _shortfall(value: float, limit: float) -> str:
-    """'0,87 < 1,20'; iki sayı yuvarlanınca aynı görünüyorsa basamak artar."""
+def _enough_digits(value: float, limit: float) -> int:
+    """İki sayının ayrı göründüğü en az basamak (en az 2)."""
     digits = 2
     while fmt(value, digits) == fmt(limit, digits) and digits < 12:
         digits += 1
+    return digits
+
+
+def _shortfall(value: float, limit: float) -> str:
+    """'0,87 < 1,20'; iki sayı yuvarlanınca aynı görünüyorsa basamak artar."""
+    digits = _enough_digits(value, limit)
     return f"{fmt(value, digits)} < {fmt(limit, digits)}"
 
 
@@ -53,12 +62,22 @@ def tip_limit(material: GearMaterial) -> float:
     return THIN_TIP_HARDENED if material.hardened else THIN_TIP
 
 
-def _failures(inp: GearPairInput, root: RootStress, flank: FlankStress) -> tuple[str, ...]:
+def _rim_failure(name: str, rim: float, tooth_height: float) -> str:
+    limit = MIN_RIM * tooth_height
+    digits = _enough_digits(rim, limit) if abs(rim - limit) > TOL * tooth_height else 2
+    whole = {"pinyon": "pinyonu", "çark": "çarkı"}[name]
+    return (f"{name} gövdesi: sR = {fmt(rim, digits)} mm ≤ {plain(MIN_RIM)}·h = {fmt(limit, digits)} mm; deliği küçültün, "
+            f"modülü büyütün ya da {whole} mille tek parça yapın")
+
+
+def _failures(inp: GearPairInput, geo: Geometry, root: RootStress, flank: FlankStress) -> tuple[str, ...]:
     """Sağlanmayan koşullar: 'çark yüzeyi: SH = 0,87 < 1,20'."""
     result = [f"{name} diş dibi: SF = {_shortfall(s, inp.root_safety)}"
               for name, s in zip(GEAR_NAMES, root.s_f) if s < inp.root_safety]
     result += [f"{name} yüzeyi: SH = {_shortfall(s, inp.flank_safety)}"
                for name, s in zip(GEAR_NAMES, flank.s_h) if s < inp.flank_safety]
+    result += [_rim_failure(name, s, geo.tooth_height)
+               for name, s in zip(GEAR_NAMES, root.rim) if rim_state(s, geo.tooth_height) == RIM_FAIL]
     return tuple(result)
 
 
@@ -82,9 +101,9 @@ def _gear_notices(inp: GearPairInput, geo: Geometry, root: RootStress) -> Iterat
                          f"{title}: diş alttan kesiliyor, x = {fmt(x, 3)} < x_min = {fmt(geo.x_min[i], 3)}. Kavrama, "
                          "kesilen kısım düşülerek hesaplandı. x'i ya da diş sayısını büyütün.")
         reach, needed = geo.line_length - geo.tip_reach[other], mn * geo.tool_limit[i]
-        if geo.tool_limit[i] >= 0 and reach < needed - TOL * mn:
+        if reach < needed - TOL * mn:
             yield Notice(WARNING, f"interference_{i + 1}",
-                         f"{title}: öteki dişlinin başı evolventin başladığı yerin altına iniyor (girişim); kavrama "
+                         f"{title}: öteki dişlinin başı, bu dişi açan takımdan daha derine iniyor (girişim); kavrama "
                          f"doğrusunda {fmt(reach, 3)} mm < {fmt(needed, 3)} mm. Çoğu zaman x1 + x2'yi büyütmek gerekir.")
         hardened = inp.materials[i].hardened
         limit = tip_limit(inp.materials[i]) * mn
@@ -98,12 +117,23 @@ def _gear_notices(inp: GearPairInput, geo: Geometry, root: RootStress) -> Iterat
             yield Notice(WARNING, f"notch_range_{i + 1}",
                          f"{title}: çentik parametresi qs = {fmt(q_s, 3)}, YSa formülünün geçerli olduğu 1…8 aralığının "
                          "dışında.")
+        if rim_state(rim := root.rim[i], geo.tooth_height) == RIM_THIN:
+            limit = THIN_RIM * geo.tooth_height
+            digits = _enough_digits(rim, limit)
+            yield Notice(NOTE, f"thin_rim_{i + 1}",
+                         f"{title}: gövde ince, delik ile diş dibi arası sR = {fmt(rim, digits)} mm < {plain(THIN_RIM)}·h = "
+                         f"{fmt(limit, digits)} mm; diş dibi gerilmesi YB = {fmt(root.y_b[i], 3)} ile çarpıldı. Milin göbeği "
+                         "desteklemesi hesaba katılmadı, sonuç güvenli taraftadır.")
 
 
 def _pair_notices(inp: GearPairInput, geo: Geometry, forces: Forces, k: LoadFactors, psi: float) -> Iterator[Notice]:
     if (total := geo.eps_alpha + geo.eps_beta) < MIN_TOTAL_CONTACT:
         yield Notice(WARNING, "low_contact_ratio", f"Toplam kavrama oranı εα + εβ = {fmt(total, 3)} < 1,1; dişler "
                                                    "kesintisiz kavramaya çok yakın.")
+    if geo.eps_alpha_n > MAX_PROFILE_CONTACT:
+        yield Notice(WARNING, "high_contact_ratio", f"Profil kavrama oranı εαn = {fmt(geo.eps_alpha_n, 3)} > 2. Yε, ZB ve ZD "
+                                                    "formülleri aynı anda en çok iki diş çiftinin kavradığını kabul eder; "
+                                                    "sonuç yaklaşıktır.")
     if inp.factors.kv is None and (k.xv >= 10 or inp.teeth[0] >= 50 and k.xv >= 3):
         limit = "xv < 10" + (" ve z1 ≥ 50 iken xv < 3" if inp.teeth[0] >= 50 else "")
         yield Notice(WARNING, "kv_range", f"KV formülü bu hızda geçerli değil: xv = {fmt(k.xv, 2)} (sınır: {limit}). KV'yi "
@@ -140,10 +170,13 @@ def evaluate_pair(inp: GearPairInput, module: float) -> GearPairResult:
     root = root_stress(inp, geo, forces, k)
     flank = flank_stress(inp, geo, forces, k)
     psi = geo.width / (math.pi * module) if inp.width_ratio is None else inp.width_ratio
-    failures = _failures(inp, root, flank)
+    failures = _failures(inp, geo, root, flank)
+    area = tuple(gear_area(inp, geo, i) for i in (0, 1))
+    mass = tuple(gear_mass(area[i], geo.width, inp.materials[i].density, inp.bore[i], inp.keyway[i], root.rim[i])
+                 for i in (0, 1))
     return GearPairResult(
         **_fields(geo), **_fields(forces), **_fields(k), **_fields(root), **_fields(flank), width_ratio=psi,
-        required_module=_required_module(inp, module, root, flank), failures=failures,
+        required_module=_required_module(inp, module, root, flank), area=area, mass=mass, failures=failures,
         notices=(*_gear_notices(inp, geo, root), *_pair_notices(inp, geo, forces, k, psi)),
         status=STATUS_FAIL if failures else STATUS_OK)
 

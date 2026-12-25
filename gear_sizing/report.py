@@ -16,6 +16,7 @@ from .design import (
     required_module_exponents,
     tip_limit,
 )
+from .body import MIN_RIM, RIM_CONSTANTS, RIM_FAIL, RIM_OK, THIN_RIM, keyway_area, keyway_size, rim_state
 from .formatting import plain, significant as _sig
 from .geometry import involute, tool_tip_half_width
 from .models import GEAR_NAMES, WARNING, GearDesign, GearMaterial, GearPairInput, GearPairResult, Pair
@@ -30,8 +31,12 @@ ASSUMPTIONS = (
     "Sürekli çalışma (sonsuz ömür) ve sabit yük; zamanla değişen yük KA ile hesaba girer.",
     "Tablodaki malzemede mukavemet aralığının alt sınırı kullanılır.",
     "Ölçüler boşluksuz anma ölçüleridir; diş kalınlığı payı ve yan boşluk yok.",
-    "Dişliler dolu gövdelidir; feder yuvasıyla diş dibi arasındaki kalınlık denetlenmez.",
 )
+SOLID_BODY = "Dişliler dolu gövdelidir; feder yuvasıyla diş dibi arasındaki kalınlık denetlenmez."
+BORED_BODY = ("Delik ile diş dibi arasındaki kalınlık (sR) denetlenir ve ince gövde YB ile hesaba katılır; milin göbeği "
+              "desteklemesi sayılmaz, bu güvenli taraftadır.")
+NO_BORE = "Deliği girilmeyen dişli ({}) dolu gövdeli sayılır, gövdesi denetlenmez."
+PLAIN_DISC = "Kütle, gövdesi boşaltılmamış (düz disk) dişli içindir."
 RIGID_SHAFT = "KHβ = 1,25 rijit mil ve yatak içindir; esnek milde ya da konsol dişlide factors.kh_beta girin."
 NO_LUBRICATION = "Yağ ve yüzey pürüzlülüğü girilmedi: ZL = ZV = ZR = 1."
 OUT_OF_SCOPE = ("Kapsam dışı: iç dişli, konik dişli, sonsuz vida, planet dişli; yenme (scuffing), aşınma ve ısınma "
@@ -95,7 +100,8 @@ def material_text(m: GearMaterial) -> str:
             parts.append(f"{symbol} = {interval}{plain(low)} MPa")
         values = f"{m.group}; {'; '.join(parts)} (tablodan)"
     name = f"{m.name}: " if m.root_range is not None else ""
-    return (f"{name}{values}; E = {plain(m.e_modulus / 1e3)} GPa, ν = {plain(m.poisson)}; "
+    return (f"{name}{values}; E = {plain(m.e_modulus / 1e3)} GPa, ν = {plain(m.poisson)}, "
+            f"ρ = {plain(m.density)} kg/m³; "
             f"{'sertleştirilmiş' if m.hardened else 'sertleştirilmemiş'}, YX grubu {SIZE_CLASS_NAMES[m.size_class]}")
 
 
@@ -104,6 +110,16 @@ def application_text(inp: GearPairInput) -> str:
         return f"KA = {plain(inp.application_factor)} (girildi)"
     driver, machine = inp.application
     return f"KA = {plain(inp.application_factor)} (tablodan: {driver}, {machine} iş makinesi)"
+
+
+def body_text(inp: GearPairInput, i: int) -> str:
+    """'delik 28 mm, feder yuvası b = 8 mm, t2 = 3,3 mm (DIN 6885)'"""
+    if not inp.bore[i]:
+        return "deliksiz"
+    if not inp.keyway[i]:
+        return f"delik {plain(inp.bore[i])} mm, feder yuvası yok"
+    width, depth = keyway_size(inp.bore[i])
+    return f"delik {plain(inp.bore[i])} mm, feder yuvası b = {plain(width)} mm, t2 = {plain(depth)} mm (DIN 6885)"
 
 
 def _print_inputs(inp: GearPairInput, out: Out) -> None:
@@ -127,6 +143,9 @@ def _print_inputs(inp: GearPairInput, out: Out) -> None:
         f"{fmt(e, 5)}")
     for name, material in zip(NAMES, inp.materials):
         out(f"{name}: {material_text(material)}")
+    if any(inp.bore):
+        for i, name in enumerate(NAMES):
+            out(f"{name} gövdesi: {body_text(inp, i)}")
     out(application_text(inp))
     lubrication = []
     if inp.lubrication.viscosity_40 is not None:
@@ -142,7 +161,6 @@ def _print_inputs(inp: GearPairInput, out: Out) -> None:
 def _print_torque(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
     """Modülden bağımsız büyüklükler."""
     t1 = _sig(r.torque / 1e3, 7)
-    _heading(out, "1. Tork ve hız")
     if inp.torque is None:
         _formula(out, "T1", "60·10⁶·P/(2π·n1)", f"60·10⁶·{plain(inp.power_kw)}/(2π·{plain(inp.speed_rpm)}) = {_sig(r.torque, 7)} "
                                                f"N·mm = {t1} N·m")
@@ -158,19 +176,26 @@ def _print_torque(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
 CANDIDATE_COLUMNS = ("m [mm]", "b [mm]", "a [mm]", "v [m/s]", "SF1", "SF2", "SH1", "SH2", "Durum")
 
 
+def candidate_columns(inp: GearPairInput) -> list[str]:
+    """CANDIDATE_COLUMNS; delikli dişlinin gövde oranı da yazılır."""
+    *columns, status = CANDIDATE_COLUMNS
+    return [*columns, *(f"sR{i}/h" for i, bore in enumerate(inp.bore, start=1) if bore), status]
+
+
 def candidate_rows(design: GearDesign) -> list[list[str]]:
-    """CANDIDATE_COLUMNS sırasıyla denenen modüller."""
+    """candidate_columns sırasıyla denenen modüller."""
     return [[plain(c.module), plain(c.width), fmt(c.center_distance, 3), fmt(c.speed, 3),
-             *(fmt(s, 3) for s in (*c.s_f, *c.s_h)), c.status] for c in design.candidates]
+             *(fmt(s, 3) for s in (*c.s_f, *c.s_h)), *(fmt(s / c.tooth_height, 3) for s in c.rim if s is not None),
+             c.status] for c in design.candidates]
 
 
 def _print_selection(design: GearDesign, out: Out) -> None:
-    _heading(out, "2. Modül seçimi")
     out("DIN 780, 1. seri küçükten büyüğe denenir; bütün hesap her modülde yeniden yapılır.")
-    out(f"Aranan: iki dişlide de SF ≥ {plain(design.inp.root_safety)} ve SH ≥ {plain(design.inp.flank_safety)}")
+    out(f"Aranan: iki dişlide de SF ≥ {plain(design.inp.root_safety)} ve SH ≥ {plain(design.inp.flank_safety)}"
+        + (f"; delikli dişlide sR/h > {plain(MIN_RIM)}" if any(design.inp.bore) else ""))
     if design.inp.width_ratio is not None:
         out("b = ψ·π·mn, tam mm'ye yukarı yuvarlanır.")
-    _table(out, [CANDIDATE_COLUMNS, *candidate_rows(design)], left=0)
+    _table(out, [candidate_columns(design.inp), *candidate_rows(design)], left=0)
     if design.result is None:
         out("Serideki hiçbir modül yetmiyor.")
     else:
@@ -205,7 +230,6 @@ def _print_geometry(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
     z_sum, x_sum = z1 + z2, r.x[0] + r.x[1]
     inv_t, inv_wt = involute(r.alpha_t), involute(r.alpha_wt)
     at, awt, a_d = _deg(r.alpha_t), _deg(r.alpha_wt), fmt(r.reference_distance, 4)
-    _heading(out, "3. Geometri")
     if inp.width_ratio is not None:
         out(f"b = ψ·π·mn = {plain(inp.width_ratio)}·π·{mn} = {fmt(inp.width_ratio * math.pi * r.module, 3)} mm → "
             f"yukarı yuvarlanır, b = {plain(r.width)} mm")
@@ -243,6 +267,33 @@ def _print_geometry(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
         f"{a_d})/{mn} = {fmt(r.tip_shortening, 5)}")
     out("")
     _table(out, [GEOMETRY_COLUMNS, *geometry_rows(inp, r)], left=2)
+    _print_mass(inp, r, out)
+
+
+def _print_mass(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
+    out("")
+    out("Kütle: m = ρ·b·A_net/10⁹" + (", A_net = A − π·delik²/4 − yuva" if any(inp.bore) else ", A_net = A")
+        + " (gövdesi boşaltılmamış dişli; alanlar mm²)")
+    out("  A, diş profilinin çevrelediği enine kesit alanıdır: baş yayı, evolvent, dip eğrisi (sayısal) ve dip yayı")
+    if any(inp.keyway):
+        out("  yuva = b·(R + t2) − [b/2·√(R² − b²/4) + R²·asin(b/(2R))], R = delik/2: yuvanın delik dışında kalan alanı; b yuvanın "
+            "genişliği")
+    for i, name in enumerate(NAMES):
+        out(f"  {name}: A = {_sig(r.area[i], 7)}")
+        bore, holes = plain(inp.bore[i]), ""
+        if inp.bore[i]:
+            holes = f" − π·{bore}²/4"
+        if inp.keyway[i]:
+            (width, depth), radius = keyway_size(inp.bore[i]), plain(inp.bore[i] / 2)
+            b, area = plain(width), _sig(keyway_area(inp.bore[i], True))
+            out(f"    yuva = {b}·({radius} + {plain(depth)}) − [{b}/2·√({radius}² − {b}²/4) + {radius}²·asin({b}/(2·{radius}))] = "
+                f"{area}")
+            holes += f" − {area}"
+        if r.mass[i] is None:
+            out("    m = –: delik ya da yuva diş dibine ulaşıyor, sR ≤ 0")
+        else:
+            total = f"({_sig(r.area[i], 7)}{holes})" if holes else _sig(r.area[i], 7)
+            out(f"    m = {plain(inp.materials[i].density)}·{plain(r.width)}·{total}/10⁹ = {_sig(r.mass[i])} kg")
 
 
 # ------------------------------------------------------------------ diş kontrolleri
@@ -251,7 +302,6 @@ def _print_checks(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
     mn, tool, alpha = plain(r.module), inp.tool, _exact_deg(inp.pressure_angle)
     beta, at, awt = _exact_deg(inp.helix_angle), _deg(r.alpha_t), _deg(r.alpha_wt)
     codes = {n.code for n in r.notices}
-    _heading(out, "4. Diş kontrolleri")
 
     out("Alttan kesme:")
     base = f"{plain(tool.dedendum)} − {plain(tool.tip_radius)}·(1 − sin({alpha}))"
@@ -303,12 +353,43 @@ def _print_checks(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
     out(f"  εα + εβ = {fmt(r.eps_alpha, 4)} + {fmt(r.eps_beta, 4)} = {fmt(total, 4)}"
         + (f" ≥ {plain(MIN_TOTAL_CONTACT)} → uygun" if total >= MIN_TOTAL_CONTACT else f" < {plain(MIN_TOTAL_CONTACT)} → düşük"))
 
+    out("Girişim: öteki dişlinin başı, dişi açan takımdan daha derine inmemeli; Y − L_öteki ≥ mn·LF")
+    for i, name in enumerate(GEAR_NAMES):
+        reach, needed = r.line_length - r.tip_reach[1 - i], r.module * r.tool_limit[i]
+        failed = f"interference_{i + 1}" in codes
+        digits = 4
+        while failed and fmt(reach, digits) == fmt(needed, digits) and digits < 12:
+            digits += 1
+        out(f"  {name.ljust(6)}: Y − L{2 - i} = {fmt(r.line_length, digits)} − {fmt(r.tip_reach[1 - i], digits)} = "
+            f"{fmt(reach, digits)} mm; mn·LF{i + 1} = {mn}·{_signed(r.tool_limit[i], digits)} = {fmt(needed, digits)} mm → "
+            + ("girişim" if failed else "uygun"))
+
+    if any(inp.bore):
+        _print_rim(inp, r, out)
+
+
+RIM_TEXTS = {RIM_OK: f"≥ {plain(THIN_RIM)} → uygun", RIM_FAIL: f"≤ {plain(MIN_RIM)} → YETERSİZ"}
+
+
+def _print_rim(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
+    h = fmt(r.tooth_height, 4)
+    out(f"Gövde: delik ile diş dibi arası, h = {h} mm")
+    out(f"  sR = (df − delik)/2 − t2; sR/h ≥ {plain(THIN_RIM)} uygun, {plain(MIN_RIM)} < sR/h < {plain(THIN_RIM)} ince (YB > 1), "
+        f"sR/h ≤ {plain(MIN_RIM)} YETERSİZ")
+    for i, (name, rim) in enumerate(zip(GEAR_NAMES, r.rim)):
+        if rim is None:
+            out(f"  {name.ljust(6)}: deliksiz, denetlenmez")
+            continue
+        depth = f" − {plain(keyway_size(inp.bore[i])[1])}" if inp.keyway[i] else ""
+        text = RIM_TEXTS.get(rim_state(rim, r.tooth_height), "→ ince")
+        out(f"  {name.ljust(6)}: sR = ({fmt(r.df[i], 4)} − {plain(inp.bore[i])})/2{depth} = {fmt(rim, 4)} mm; sR/h = "
+            f"{_signed(rim)}/{h} = {fmt(rim / r.tooth_height, 4)} {text}")
+
 
 # ------------------------------------------------------------------ kuvvetler
 
 def _print_forces(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
     beta, awt, t1 = _exact_deg(inp.helix_angle), _deg(r.alpha_wt), _sig(r.torque, 7)
-    _heading(out, "5. Kuvvetler ve mil hesabına girilecek değerler")
     out(f"v = π·d1·n1/60000 = π·{fmt(r.d[0], 4)}·{plain(inp.speed_rpm)}/60000 = {_sig(r.speed)} m/s")
     out(f"Ft = 2T1/d1 = 2·{t1}/{fmt(r.d[0], 4)} = {_sig(r.ft, 6)} N (taksimat dairesinde; mukavemet hesabı bunu kullanır)")
     out(f"Ftw = 2T1/dw1 = 2·{t1}/{fmt(r.dw[0], 4)} = {_sig(r.ft_w, 6)} N (yuvarlanma dairesinde; mile etkiyen)")
@@ -335,7 +416,6 @@ def _print_load_factors(inp: GearPairInput, r: GearPairResult, src: dict[str, st
     helical, given = inp.helix_angle > 0, inp.factors
     ea, eb, ean = fmt(r.eps_alpha, 4), fmt(r.eps_beta, 4), fmt(r.eps_alpha_n, 4)
     w, xv, u = _sig(r.line_load, 6), _sig(r.xv), fmt(r.ratio, 5)
-    _heading(out, "6. Yük faktörleri (ISO 6336-1, C yöntemi)")
     out(f"KA = {plain(r.k_a)} ({src['k_a']})")
     out(f"w = KA·Ft/b = {plain(r.k_a)}·{_sig(r.ft, 6)}/{plain(r.width)} = {w} N/mm")
 
@@ -414,11 +494,28 @@ def _print_unit_factors(out: Out, src: dict[str, str], items: Sequence[tuple[str
         out(f"{name} = {text} ({src[field]})")
 
 
+def _print_rim_factor(r: GearPairResult, out: Out) -> None:
+    factor, constant = map(plain, RIM_CONSTANTS)
+    h = fmt(r.tooth_height, 4)
+    out(f"YB, ince gövde faktörü: YB = {factor}·ln({constant}·h/sR), sR/h ≥ {plain(THIN_RIM)} ise 1")
+    for name, rim, value in zip(GEAR_NAMES, r.rim, r.y_b):
+        state = rim_state(rim, r.tooth_height)
+        if rim is None:
+            text = "1 (deliksiz)"
+        elif state == RIM_OK:
+            text = f"1 (sR/h ≥ {plain(THIN_RIM)})"
+        elif state == RIM_FAIL:
+            text = (f"{factor}·ln({constant}/{plain(MIN_RIM)}) = {fmt(value, 4)} (hesaplandı; sR/h ≤ {plain(MIN_RIM)}, formülün "
+                    "sınırdaki değeri)")
+        else:
+            text = f"{factor}·ln({constant}·{h}/{fmt(rim, 4)}) = {fmt(value, 4)} (hesaplandı)"
+        out(f"  {name.ljust(6)}: YB = {text}")
+
+
 def _print_root(inp: GearPairInput, r: GearPairResult, src: dict[str, str], out: Out) -> None:
     mn, tool, an = plain(r.module), inp.tool, _exact_deg(inp.pressure_angle)
     hf, rf = plain(tool.dedendum), plain(tool.tip_radius)
     e = tool_tip_half_width(inp.pressure_angle, tool.dedendum, tool.tip_radius)
-    _heading(out, "7. Diş dibi (DIN 3990-3, kuvvet diş başında)")
     out("Kesit: diş eksenine 30° eğimli teğetin diş dibi eğrisine değdiği yer. Uzunluklar mn'in katı.")
     out("  G = ρf − hf + x,  H = (2/zn)·(π/2 − E) − π/3,  θ = (2G/zn)·tan(θ) − H (yinelemeyle)")
     out("  sFn = zn·sin(π/3 − θ) + √3·(G/cos(θ) − ρf),  ρF = ρf + 2G²/[cos(θ)·(zn·cos²(θ) − 2G)]")
@@ -451,9 +548,13 @@ def _print_root(inp: GearPairInput, r: GearPairResult, src: dict[str, str], out:
 
     beta = plain(round(math.degrees(inp.helix_angle), 6))
     out(f"Yβ = 1 − min(εβ; 1)·β°/120 = 1 − min({fmt(r.eps_beta, 4)}; 1)·{beta}/120 = {fmt(r.y_beta, 4)} (hesaplandı)")
-    _pair_steps(out, "σF0", "Ft/(b·mn)·YFa·YSa·Yε·Yβ",
+    bored = any(inp.bore)
+    if bored:
+        _print_rim_factor(r, out)
+    rim_factors = [f"·{_factor_text(y, COMPUTED)}" if bored else "" for y in r.y_b]
+    _pair_steps(out, "σF0", "Ft/(b·mn)·YFa·YSa·Yε·Yβ" + ("·YB" if bored else ""),
                 [f"{_sig(r.ft, 6)}/({plain(r.width)}·{mn})·{fmt(r.y_fa[i], 4)}·{fmt(r.y_sa[i], 4)}·{fmt(r.y_eps, 4)}·"
-                 f"{fmt(r.y_beta, 4)} = {_sig(r.sigma_f0[i])} MPa" for i in (0, 1)])
+                 f"{fmt(r.y_beta, 4)}{rim_factors[i]} = {_sig(r.sigma_f0[i])} MPa" for i in (0, 1)])
     kv, kfb, kfa = (_factor_text(v, src[f]) for v, f in ((r.k_v, "k_v"), (r.k_f_beta, "k_f_beta"), (r.k_f_alpha, "k_f_alpha")))
     _pair_steps(out, "σF", "σF0·KA·KV·KFβ·KFα",
                 [f"{_sig(r.sigma_f0[i])}·{plain(r.k_a)}·{kv}·{kfb}·{kfa} = {_sig(r.sigma_f[i])} MPa" for i in (0, 1)])
@@ -517,7 +618,6 @@ def _print_lubrication_factors(inp: GearPairInput, r: GearPairResult, src: dict[
 def _print_flank(inp: GearPairInput, r: GearPairResult, src: dict[str, str], out: Out) -> None:
     at, awt, bb, beta = _deg(r.alpha_t), _deg(r.alpha_wt), _deg(r.base_helix), _exact_deg(inp.helix_angle)
     m1, m2 = inp.materials
-    _heading(out, "8. Yüzey basıncı (DIN 3990-2)")
     _formula(out, "ZH", "√[2·cos(βb)·cos(αwt)/(cos²(αt)·sin(αwt))]",
              f"√[2·cos({bb})·cos({awt})/(cos({at})²·sin({awt}))] = {fmt(r.z_h, 4)} (hesaplandı)")
     _formula(out, "ZE", "√{1/(π·[(1 − ν1²)/E1 + (1 − ν2²)/E2])}",
@@ -571,7 +671,6 @@ EXPONENT_TEXTS = {1 / 2: "1/2", 1.0: "1", 1 / 3: "1/3", 2 / 3: "2/3"}
 def _print_required_module(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
     exponents = [EXPONENT_TEXTS[e] for e in required_module_exponents(inp)]
     basis = "b sabit" if inp.width_ratio is None else "ψ sabit, b modülle büyür"
-    _heading(out, "9. Gerekli modül")
     out(f"Modül formülünden ({basis}); faktörler mn = {plain(r.module)} mm'deki değerleriyle, SF ve SH iki dişlinin küçüğü.")
     for name, symbol, limit, values, power, value in (
             ("dibe göre", "SF", inp.root_safety, r.s_f, exponents[0], r.required_module[0]),
@@ -579,6 +678,8 @@ def _print_required_module(inp: GearPairInput, r: GearPairResult, out: Out) -> N
         suffix, numeric = ("", "") if power == "1" else (f"^({power})", f"^({power})")
         out(f"{name}: mn·({symbol}min/{symbol}){suffix} = {plain(r.module)}·({plain(limit)}/{_sig(min(values))}){numeric} = "
             f"{fmt(value, 4)} mm")
+    if any(inp.bore):
+        out("Gövde (sR) bu iki değere girmez; ayrıca denetlenir.")
 
 
 SUMMARY_COLUMNS = ("Büyüklük", *NAMES)
@@ -588,11 +689,13 @@ def summary_rows(inp: GearPairInput, r: GearPairResult) -> list[list[str]]:
     """SUMMARY_COLUMNS sırasıyla özet."""
     def row(name: str, values: Pair, digits: int) -> list[str]:
         return [name, *(fmt(v, digits) for v in values)]
-    status = ["UYGUN" if f >= inp.root_safety and h >= inp.flank_safety else "YETERSİZ" for f, h in zip(r.s_f, r.s_h)]
+    status = ["UYGUN" if f >= inp.root_safety and h >= inp.flank_safety and rim_state(s, r.tooth_height) != RIM_FAIL
+              else "YETERSİZ" for f, h, s in zip(r.s_f, r.s_h, r.rim)]
     return [
         ["Malzeme", *(m.name for m in inp.materials)],
         ["Diş sayısı z", *(str(z) for z in inp.teeth)],
         row("Profil kaydırma x", r.x, 4), row("d [mm]", r.d, 3), row("da [mm]", r.da, 3), row("df [mm]", r.df, 3),
+        ["Kütle [kg]", *("–" if m is None else fmt(m, 3) for m in r.mass)],
         row("n [d/dk]", r.speed_rpm, 1), row("T [N·m]", (r.torque / 1e3, r.torque_wheel / 1e3), 2),
         row("σF [MPa]", r.sigma_f, 1), row("σF_em [MPa]", r.sigma_f_allow, 1),
         row(f"SF (en az {plain(inp.root_safety)})", r.s_f, 3),
@@ -603,7 +706,6 @@ def summary_rows(inp: GearPairInput, r: GearPairResult) -> list[list[str]]:
 
 
 def _print_summary(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
-    _heading(out, "10. Özet")
     out(f"mn = {plain(r.module)} mm, b = {plain(r.width)} mm, a = {fmt(r.center_distance, 3)} mm, u = {fmt(r.ratio, 3)}, "
         f"εα = {fmt(r.eps_alpha, 3)}, εβ = {fmt(r.eps_beta, 3)}")
     _table(out, [SUMMARY_COLUMNS, *summary_rows(inp, r)])
@@ -620,7 +722,43 @@ def _print_summary(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
 def assumption_lines(inp: GearPairInput) -> list[str]:
     no_oil = inp.lubrication.viscosity_40 is None and inp.lubrication.roughness is None and \
         inp.factors.z_l is None and inp.factors.z_v is None and inp.factors.z_r is None
-    return [*ASSUMPTIONS, *([RIGID_SHAFT] if inp.factors.kh_beta is None else []), *([NO_LUBRICATION] if no_oil else []), OUT_OF_SCOPE]
+    if all(inp.bore):
+        body = [BORED_BODY]
+    elif any(inp.bore):
+        body = [BORED_BODY, NO_BORE.format(GEAR_NAMES[inp.bore.index(0)])]
+    else:
+        body = [SOLID_BODY]
+    return [*ASSUMPTIONS, *body, PLAIN_DISC, *([RIGID_SHAFT] if inp.factors.kh_beta is None else []), *([NO_LUBRICATION] if no_oil else []), OUT_OF_SCOPE]
+
+
+Section = tuple[str, Callable[[Out], None]]
+
+
+def calculation_sections(design: GearDesign) -> list[Section]:
+    """Hesap bölümleri sırayla: (numarasız başlık, satırları yazan fonksiyon)."""
+    inp, r = design.inp, design.result
+    sections: list[Section] = [("Tork ve hız", lambda out: _print_torque(inp, design.candidates[0], out))]
+    if inp.module is None:
+        sections.append(("Modül seçimi", lambda out: _print_selection(design, out)))
+    if r is not None:
+        src = factor_sources(inp, r)
+        sections += [
+            ("Geometri", lambda out: _print_geometry(inp, r, out)),
+            ("Diş kontrolleri", lambda out: _print_checks(inp, r, out)),
+            ("Kuvvetler ve mil hesabına girilecek değerler", lambda out: _print_forces(inp, r, out)),
+            ("Yük faktörleri (ISO 6336-1, C yöntemi)", lambda out: _print_load_factors(inp, r, src, out)),
+            ("Diş dibi (DIN 3990-3, kuvvet diş başında)", lambda out: _print_root(inp, r, src, out)),
+            ("Yüzey basıncı (DIN 3990-2)", lambda out: _print_flank(inp, r, src, out)),
+            ("Gerekli modül", lambda out: _print_required_module(inp, r, out)),
+        ]
+    return sections
+
+
+def print_sections(sections: Sequence[Section], out: Out) -> None:
+    """Bölümleri kesintisiz numarayla yazar."""
+    for number, (title, body) in enumerate(sections, start=1):
+        _heading(out, f"{number}. {title}")
+        body(out)
 
 
 def print_gear_report(design: GearDesign, out: Out = print) -> None:
@@ -629,19 +767,9 @@ def print_gear_report(design: GearDesign, out: Out = print) -> None:
     out("DİŞLİ ÇİFTİ HESABI (diş dibi ve yüzey basıncı)")
     out("=" * 64)
     _print_inputs(inp, out)
-    _print_torque(inp, design.candidates[0], out)
-    if inp.module is None:
-        _print_selection(design, out)
+    summary = [("Özet", lambda out: _print_summary(inp, r, out))] if r is not None else []
+    print_sections([*calculation_sections(design), *summary], out)
     if r is not None:
-        src = factor_sources(inp, r)
-        _print_geometry(inp, r, out)
-        _print_checks(inp, r, out)
-        _print_forces(inp, r, out)
-        _print_load_factors(inp, r, src, out)
-        _print_root(inp, r, src, out)
-        _print_flank(inp, r, src, out)
-        _print_required_module(inp, r, out)
-        _print_summary(inp, r, out)
         out("")
         out("Varsayımlar:")
         for line in assumption_lines(inp):

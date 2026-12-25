@@ -1,32 +1,37 @@
 # Dişli malzemeleri. root: diş dibi mukavemeti σFM [MPa], contact: yüzey basıncı mukavemeti pHlim [MPa].
 # İki sayı verilen değer aralıktır [alt, üst]; hesapta alt sınır kullanılır. e_gpa: elastiklik modülü E [GPa].
 # hardened: yüzeyi sertleştirilmiş (yazılmazsa false). size_class: YX boyut faktörünün grubu, normal | hard | cast
-# (yazılmazsa normal). Poisson oranı hepsinde 0,3.
+# (yazılmazsa normal). density: yoğunluk ρ [kg/m³]. Poisson oranı hepsinde 0,3.
 groups:
   - name: kır dökme demir
     e_gpa: 118
+    density: 7200
     size_class: cast
     materials:
       - {name: GG-20, root: 80, contact: 300}
       - {name: GG-25, root: 110, contact: 360}
   - name: siyah temper döküm
     e_gpa: 170
+    density: 7300
     materials:
       - {name: GTS-35, root: 330, contact: 320, size_class: cast}
       - {name: GTS-65, root: 410, contact: 460}
   - name: küresel grafitli dökme demir
     e_gpa: 173
+    density: 7200
     materials:
       - {name: GGG-40, root: 370, contact: 370, size_class: cast}
       - {name: GGG-60, root: 450, contact: 490}
       - {name: GGG-100, root: 520, contact: 700}
   - name: dökme çelik
     e_gpa: 202
+    density: 7850
     materials:
       - {name: GS-52.1, root: 280, contact: 320}
       - {name: GS-60.1, root: 320, contact: 380}
   - name: yapı çeliği
     e_gpa: 206
+    density: 7850
     materials:
       - {name: St37, root: 250, contact: 320}
       - {name: St50, root: 350, contact: 430}
@@ -34,6 +39,7 @@ groups:
       - {name: St70, root: 460, contact: 530}
   - name: ıslah çeliği
     e_gpa: 206
+    density: 7850
     materials:
       - {name: Ck45N, root: [320, 400], contact: [430, 530]}
       - {name: 34CrMo4V, root: [430, 580], contact: [530, 710]}
@@ -43,12 +49,14 @@ groups:
       - {name: 34CrNiMo12.8V, root: [490, 650], contact: [650, 840]}
   - name: alevle ya da indüksiyonla sertleştirilmiş ıslah çeliği (Ck45, 34CrMo4, 42CrMo4, 34CrNiMo6)
     e_gpa: 206
+    density: 7850
     hardened: true
     materials:
       - {name: Alevle sertleştirilmiş (dip sert), root: [500, 750], contact: [1000, 1230], size_class: hard}
       - {name: Alevle sertleştirilmiş (dip yumuşak), root: [300, 450], contact: [1000, 1230]}
   - name: nitrürlenmiş çelik
     e_gpa: 206
+    density: 7850
     hardened: true
     size_class: hard
     materials:
@@ -56,6 +64,7 @@ groups:
       - {name: 16MnCr5V nitrürlü, root: [520, 740], contact: [780, 1000]}
   - name: karbonitrürlenmiş çelik
     e_gpa: 206
+    density: 7850
     hardened: true
     size_class: hard
     materials:
@@ -65,6 +74,7 @@ groups:
       - {name: 34Cr4V karbonitrürlü, root: [600, 900], contact: [1100, 1350]}
   - name: nitrürlenmiş nitrasyon çeliği
     e_gpa: 206
+    density: 7850
     hardened: true
     size_class: hard
     materials:
@@ -72,6 +82,7 @@ groups:
       - {name: 14CrMoV6.9V, root: [560, 840], contact: [1120, 1250]}
   - name: sementasyon çeliği
     e_gpa: 206
+    density: 7850
     hardened: true
     size_class: hard
     materials:

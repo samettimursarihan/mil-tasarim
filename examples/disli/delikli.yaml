@@ -1,0 +1,17 @@
+# Delikli, feder yuvalı helis dişli çifti; pinyonun gövdesi ince
+gear_pair:
+  power_kw: 11
+  speed_rpm: 1440
+  teeth: [19, 78]
+  module_mm: 2.5
+  width_mm: 35
+  helix_angle_deg: 12
+  center_distance_mm: 125
+  quality: 7
+  materials: [16MnCr5, 16MnCr5]
+  application: {driver: elektrik motoru, machine: orta darbeli}
+  bore_mm: [28, 42]                # göbek deliği [pinyon, çark]
+  keyway: true                     # iki delikte de feder yuvası (DIN 6885)
+report:
+  project: Redüktör, 1. kademe
+  author: Samet Timur Sarıhan

@@ -53,6 +53,62 @@ def tool_tip_half_width(alpha_n: float, dedendum: float, tip_radius: float) -> f
             - (1 - math.sin(alpha_n)) * tip_radius / math.cos(alpha_n))
 
 
+class FilletCurve:
+    """Takım ucunun dişte açtığı eğri; t = αn … π/2, uzunluklar mn'in katı. t = π/2 diş dibi dairesindedir."""
+
+    def __init__(self, z: int, x: float, beta: float, alpha_n: float, dedendum: float, tip_radius: float):
+        self.z, self.x, self.tip_radius = z, x, tip_radius
+        self.cos_b = math.cos(beta)
+        self.r = z / (2 * self.cos_b)
+        self.depth = dedendum - tip_radius - x           # takım ucundaki yuvarlatma merkezinin taksimat dairesinden derinliği
+        self.e = tool_tip_half_width(alpha_n, dedendum, tip_radius)
+
+    def _contact(self, t: float) -> tuple[float, float, float]:
+        """(X, r − y, φ): noktanın yuvarlanma noktasından yatay, merkezden düşey uzaklığı ve dişlinin dönmesi."""
+        y = self.depth + self.tip_radius * math.sin(t)
+        along = y * self.cos_b / math.tan(t)
+        return along, self.r - y, ((self.e + self.tip_radius * math.cos(t)) / self.cos_b - along) / self.r
+
+    def point(self, t: float) -> tuple[float, float]:
+        """(R, ψ): yarıçap ve diş ekseninden açı."""
+        along, height, phi = self._contact(t)
+        return math.hypot(along, height), math.pi / self.z - math.atan2(along, height) - phi
+
+    def sector_rate(self, t: float) -> float:
+        """½R²·dψ/dt: eğrinin merkezle taradığı alanın türevi."""
+        along, height, _ = self._contact(t)
+        dy = self.tip_radius * math.cos(t)
+        d_along = self.cos_b * (dy / math.tan(t) - (self.depth + self.tip_radius * math.sin(t)) / math.sin(t) ** 2)
+        d_phi = (-self.tip_radius * math.sin(t) / self.cos_b - d_along) / self.r
+        return -0.5 * (d_along * height + along * dy + (along ** 2 + height ** 2) * d_phi)
+
+
+def fillet_start(z: int, x: float, beta: float, alpha_n: float, dedendum: float,
+                 tip_radius: float) -> tuple[float, float, float]:
+    """(L0, LF, t0): evolventin başladığı yer (bkz. involute_start) ve dip eğrisinin orada aldığı t."""
+    cos_b, tan_n = math.cos(beta), math.tan(alpha_n)
+    alpha_t = math.atan(tan_n / cos_b)
+    r = z / (2 * cos_b)
+    limit = r * math.sin(alpha_t) - (dedendum - x - tip_radius * (1 - math.sin(alpha_n))) / math.sin(alpha_t)
+    if limit >= 0:
+        return limit, limit, alpha_n
+
+    rb = r * math.cos(alpha_t)
+    curve = FilletCurve(z, x, beta, alpha_n, dedendum, tip_radius)
+
+    def gap(t: float) -> float:
+        """Eğrinin, aynı yarıçaptaki evolventten diş ekseninin dışına doğru uzaklığı (açı)."""
+        radius, psi = curve.point(t)
+        flank = (math.pi / 2 + 2 * x * tan_n) / z + involute(alpha_t) - involute(math.acos(min(1.0, rb / radius)))
+        return psi - flank
+
+    at_base = bisect(lambda t: curve.point(t)[0] - rb, alpha_n, math.pi / 2)
+    if gap(at_base) > 0:
+        return 0.0, limit, at_base
+    t0 = bisect(gap, alpha_n, at_base)
+    return math.sqrt(max(curve.point(t0)[0] ** 2 - rb ** 2, 0.0)), limit, t0
+
+
 def involute_start(z: int, x: float, beta: float, alpha_n: float, dedendum: float,
                    tip_radius: float) -> tuple[float, float]:
     """(L0, LF): evolventin başladığı yerin temel daireye teğet noktasından uzaklığı [mn'in katı].
@@ -60,34 +116,7 @@ def involute_start(z: int, x: float, beta: float, alpha_n: float, dedendum: floa
     LF takımın düz kenarının ulaştığı yerdir; eksi çıkarsa diş alttan kesilmiştir ve evolvent, takım ucunun
     açtığı eğriyle kesiştiği yerde (L0) başlar.
     """
-    cos_b, tan_n = math.cos(beta), math.tan(alpha_n)
-    alpha_t = math.atan(tan_n / cos_b)
-    r = z / (2 * cos_b)
-    limit = r * math.sin(alpha_t) - (dedendum - x - tip_radius * (1 - math.sin(alpha_n))) / math.sin(alpha_t)
-    if limit >= 0:
-        return limit, limit
-
-    rb = r * math.cos(alpha_t)
-    e = tool_tip_half_width(alpha_n, dedendum, tip_radius)
-
-    def fillet(t: float) -> tuple[float, float]:
-        """Takım ucunun açtığı eğrinin noktası: (yarıçapı, diş ekseninden açısı)."""
-        y = dedendum - tip_radius - x + tip_radius * math.sin(t)
-        along = y * cos_b / math.tan(t)
-        phi = ((e + tip_radius * math.cos(t)) / cos_b - along) / r
-        return math.hypot(along, r - y), math.pi / z - math.atan2(along, r - y) - phi
-
-    def gap(t: float) -> float:
-        """Eğrinin, aynı yarıçaptaki evolventten diş ekseninin dışına doğru uzaklığı (açı)."""
-        radius, psi = fillet(t)
-        flank = (math.pi / 2 + 2 * x * tan_n) / z + involute(alpha_t) - involute(math.acos(min(1.0, rb / radius)))
-        return psi - flank
-
-    at_base = bisect(lambda t: fillet(t)[0] - rb, alpha_n, math.pi / 2)
-    if gap(at_base) > 0:
-        return 0.0, limit
-    radius = fillet(bisect(gap, alpha_n, at_base))[0]
-    return math.sqrt(max(radius ** 2 - rb ** 2, 0.0)), limit
+    return fillet_start(z, x, beta, alpha_n, dedendum, tip_radius)[:2]
 
 
 def face_width(inp: GearPairInput, module: float) -> float:

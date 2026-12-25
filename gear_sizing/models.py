@@ -1,4 +1,4 @@
-"""Dişli hesabının veri modelleri. Birimler: mm, N, N·mm, MPa, m/s; açılar rad.
+"""Dişli hesabının veri modelleri. Birimler: mm, N, N·mm, MPa, m/s, kg; açılar rad.
 
 Adı 'pair' olan ikililer hep (pinyon, çark) sırasındadır.
 """
@@ -9,6 +9,7 @@ import math
 from dataclasses import dataclass
 
 Pair = tuple[float, float]           # (pinyon, çark)
+OptionalPair = tuple[float | None, float | None]
 
 GEAR_NAMES = ("pinyon", "çark")
 STATUS_OK = "UYGUN"
@@ -29,6 +30,7 @@ class GearMaterial:
     group: str = ""                  # tablodaki grup; elle girilen malzemede boş
     root_range: Pair | None = None       # tablodaki aralık (alt, üst); hesapta alt sınır kullanılır
     contact_range: Pair | None = None
+    density: float = 7850.0          # ρ [kg/m³]
 
 
 @dataclass(frozen=True)
@@ -89,6 +91,10 @@ class GearPairInput:
     flank_safety: float = 1.2            # SHmin
     lubrication: Lubrication = Lubrication()
     factors: GearFactors = GearFactors()
+    bore: Pair = (0.0, 0.0)              # göbek deliğinin çapı; 0: deliksiz
+    keyway: tuple[bool, bool] = (False, False)   # delikte feder yuvası (DIN 6885)
+    project: str = ""                    # yalnız PDF raporunda
+    author: str = ""
 
 
 @dataclass(frozen=True)
@@ -197,6 +203,8 @@ class RootStress:
     y_nt: Pair
     y_delta_rel: Pair
     y_r_rel: Pair
+    rim: OptionalPair                    # sR, delik (yuva) ile diş dibi arası; deliksiz dişlide None
+    y_b: Pair                            # YB
     sigma_f0: Pair
     sigma_f: Pair
     sigma_f_allow: Pair                  # σF_em
@@ -236,6 +244,8 @@ class GearPairResult(Geometry, Forces, LoadFactors, RootStress, FlankStress):
     """Bir modülle yapılan bütün hesabın sonucu."""
     width_ratio: float                   # ψ; girildiyse girilen, yoksa b/(π·mn)
     required_module: Pair                # (dibe göre, yüzeye göre)
+    area: Pair                           # deliksiz enine kesit alanı [mm²]
+    mass: OptionalPair                   # [kg]; delik diş dibine ulaşıyorsa None
     failures: tuple[str, ...]            # sağlanmayan koşullar, sayılarla
     notices: tuple[Notice, ...]
     status: str                          # UYGUN | YETERSİZ

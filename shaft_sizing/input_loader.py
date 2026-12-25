@@ -221,6 +221,8 @@ def parse_input(data: Any, base_dir: str | Path | None = None) -> ShaftInput:
     Elemanlar 'elements' listesiyle ya da eski biçimde 'gear' ve 'coupling' ile verilir; ikisi de aynı
     modele çevrilir. base_dir: göreli katalog yolları bu klasöre göre çözülür (varsayılan: çalışma klasörü).
     """
+    if isinstance(data, dict) and "gear_pair" in data:
+        raise InputError("Bu bir dişli tasarımı; python -m gear_sizing ile açın.")
     listed = isinstance(data, dict) and "elements" in data
     if listed and (old := [k for k in ("gear", "coupling") if k in data]):
         raise InputError(f"'elements' ile {' ve '.join(repr(k) for k in old)} birlikte kullanılamaz. "

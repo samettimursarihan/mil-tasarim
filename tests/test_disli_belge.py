@@ -45,7 +45,7 @@ def test_other_tables():
 def test_every_notice_is_described():
     source = Path(design_module.__file__).read_text(encoding="utf-8")
     codes = re.findall(r'Notice\((WARNING|NOTE), f?"([a-z_]+)', source)
-    assert len(codes) == 11
+    assert len(codes) == 13
     for kind, code in codes:
         shown = f"`{code}1`, `_2`" if code.endswith("_") else f"`{code}`"
         assert [{"WARNING": "UYARI", "NOTE": "NOT"}[kind], shown] in [r[:2] for r in ROWS], code

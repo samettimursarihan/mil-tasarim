@@ -9,6 +9,7 @@ varsayımlarını anlatır. Mil hesabının belgesi [yontem.md](yontem.md) dosya
 - [Kuvvetler ve mil hesabına girilecek değerler](#kuvvetler-ve-mil-hesabına-girilecek-değerler)
 - [Yük faktörleri](#yük-faktörleri)
 - [Diş dibi](#diş-dibi)
+- [Gövde](#gövde)
 - [Yüzey basıncı](#yüzey-basıncı)
 - [Karar, modül seçimi ve gerekli modül](#karar-modül-seçimi-ve-gerekli-modül)
 - [Uyarılar ve notlar](#uyarılar-ve-notlar)
@@ -30,6 +31,7 @@ Modül verilmişse çifti denetler, `auto` yazılmışsa yeten ilk standart mod�
 python -m gear_sizing examples/disli/duz.yaml      # modülü verilmiş düz dişli çifti
 python -m gear_sizing examples/disli/helis.yaml    # eksen aralığı verilmiş helis dişli çifti
 python -m gear_sizing examples/disli/modul.yaml    # modülü program seçer
+python -m gear_sizing examples/disli/delikli.yaml  # delikli, feder yuvalı; pinyonun gövdesi ince
 ```
 
 Rapor terminale yazılır. Çıkış kodu, sonuç YETERSİZ olsa da 0'dır; girdi hatasında
@@ -40,8 +42,9 @@ gerilmeler MPa'dır.
 
 ## Tasarım dosyası
 
-Dosyanın en üst seviyesinde yalnız `gear_pair` bulunur. Mil tasarımı bu programla,
-dişli tasarımı da mil programıyla açılmaz. "Tam biri" denen alanlardan ne eksik ne
+Dosyanın en üst seviyesinde `gear_pair` ve isteğe bağlı `report` bulunur. Mil
+tasarımı bu programla, dişli tasarımı da mil programıyla açılmaz; ileti doğru
+programı yazar. "Tam biri" denen alanlardan ne eksik ne
 fazla, yalnız biri yazılır.
 
 | Alan | Açıklama | Aralık | Varsayılan |
@@ -66,6 +69,8 @@ fazla, yalnız biri yazılır.
 | `safety.flank` | SHmin | ≥ 1 | 1,2 |
 | `lubrication.viscosity_40_mm2s` | Yağın 40 °C'deki viskozitesi ν40 [mm²/s] | 10…1000 | yok: ZL = ZV = 1 |
 | `lubrication.roughness_rz_um` | Yan yüz pürüzlülüğü Rz [µm]; sayı ya da `[pinyon, çark]` | 0,5…50 | yok: ZR = 1 |
+| `bore_mm` | Göbek deliğinin çapı [mm]; sayı ya da `[pinyon, çark]`, 0: deliksiz | ≥ 0 | 0 |
+| `keyway` | Delikte DIN 6885 feder yuvası; `true` / `false` ya da `[pinyon, çark]` | delik 12 < d ≤ 50 mm | `false` |
 | `factors` | Hesaplananın yerine geçecek faktörler (aşağıda) | | yok |
 
 KA'nın varsayılanı yoktur; iki biçimden biri yazılmazsa hata verilir.
@@ -75,10 +80,18 @@ KA'nın varsayılanı yoktur; iki biçimden biri yazılmazsa hata verilir.
 
 `width_ratio` ile genişlik b = ψ·π·mn, tam mm'ye yukarı yuvarlanır.
 
-Elle girilen malzeme: `{root_strength_mpa, contact_strength_mpa, hardened, e_gpa,
-poisson}`. İlk ikisi zorunludur (σFM ve pHlim, > 0). `hardened` varsayılan `false`,
-`e_gpa` 206, `poisson` 0,3'tür (0…0,5). YX için `hardened: true` sert, `false` normal
-grup sayılır.
+Üst düzeydeki `report: {project, author}` yalnız PDF'in kapağında kullanılır.
+
+Elle girilen malzeme: `{root_strength_mpa, contact_strength_mpa, hardened, cast_iron,
+e_gpa, poisson, density_kg_m3}`. İlk ikisi zorunludur (σFM ve pHlim, > 0). `hardened`
+ve `cast_iron` varsayılan `false`, `e_gpa` 206, `poisson` 0,3 (0…0,5),
+`density_kg_m3` 7850'dir. YX için `hardened: true` sert, `cast_iron: true` döküm,
+ikisi de yoksa normal grup sayılır.
+
+`cast_iron: true`, kır dökme demir ile ferritik küresel ve temper döküm içindir. O
+zaman `e_gpa` zorunludur (varsayılan 206 GPa çeliktir; kır dökme demirde yaklaşık 118,
+temperde 170, küresel grafitlide 173 GPa), yoğunluğun varsayılanı 7200 kg/m³ olur ve
+`hardened: true` yazılamaz.
 
 `factors` alanları:
 
@@ -248,11 +261,12 @@ Yβ = 1 − min(εβ; 1)·β°/120
 ```
 
 ```
-σF0 = Ft/(b·mn)·YFa·YSa·Yε·Yβ        σF = σF0·KA·KV·KFβ·KFα
+σF0 = Ft/(b·mn)·YFa·YSa·Yε·Yβ·YB     σF = σF0·KA·KV·KFβ·KFα
 σF_em = σFM/SFmin·YNT·YδrelT·YRrelT·YX        SF = SFmin·σF_em/σF
 ```
 
-YNT, YδrelT ve YRrelT varsayılan olarak 1'dir. YX, mn ≤ 5 mm'de 1'dir; daha büyük
+YB ince gövde faktörüdür ([Gövde](#gövde)); deliksiz dişlide 1'dir. YNT, YδrelT ve
+YRrelT varsayılan olarak 1'dir. YX, mn ≤ 5 mm'de 1'dir; daha büyük
 modülde malzemenin grubuna göre:
 
 | Grup | YX |
@@ -260,6 +274,36 @@ modülde malzemenin grubuna göre:
 | normal | max(0,85; 1,03 − 0,006·mn) |
 | sert | max(0,80; 1,05 − 0,010·mn) |
 | döküm | max(0,70; 1,075 − 0,015·mn) |
+
+## Gövde
+
+Delik verilen dişlide, delik ile diş dibi arasında kalan kalınlık denetlenir. Feder
+yuvasının ölçüleri (b, t2) mil programındaki DIN 6885 tablosundan delik çapına göre
+alınır; yuva yoksa t2 = 0'dır:
+
+```
+sR = (df − delik)/2 − t2
+sR/h ≥ 1,2          YB = 1
+0,5 < sR/h < 1,2    YB = 1,6·ln(2,242·h/sR), not yazılır
+sR/h ≤ 0,5          YB = 2,40082 (formülün 0,5'teki değeri) ve sonuç YETERSİZ
+```
+
+YB'nin kaynağı ISO 6336-3 ve IACS UR M56'dır. Formül, kendi başına duran bir gövde
+içindir; gerçekte mil göbeği içeriden destekler. Bu destek hesaba katılmadığı için
+sonuç güvenli taraftadır. Gövde yetmiyorsa deliği küçültün, modülü büyütün ya da
+pinyonu mille tek parça yapın. `module_mm: auto` iken gövdesi yetmeyen modül de elenir.
+
+Deliği girilmeyen dişlide YB = 1'dir ve gövde denetlenmez.
+
+Kütle, gövdesi boşaltılmamış (düz disk) dişli içindir:
+
+```
+m = ρ·b·A_net        A_net = A − π·delik²/4 − yuva        R = delik/2
+yuva = b_y·(R + t2) − [½·b_y·√(R² − b_y²/4) + R²·asin(b_y/(2R))]
+```
+
+b_y yuvanın genişliği, yuva da onun delik dairesinin dışında kalan alanıdır. A, diş
+profilinin çevrelediği alandır. sR ≤ 0 ise kütle hesaplanmaz.
 
 ## Yüzey basıncı
 
@@ -298,8 +342,9 @@ ZR = (3/Rz10)^(0,32 − 0,0002·s)
 
 ## Karar, modül seçimi ve gerekli modül
 
-İki dişlide de SF ≥ SFmin ve SH ≥ SHmin ise sonuç UYGUN, değilse YETERSİZ'dir. Rapor
-hangi dişlinin neyi sağlamadığını sayılarla yazar ("çark yüzeyi: SH = 0,87 < 1,20").
+İki dişlide de SF ≥ SFmin ve SH ≥ SHmin ise ve delikli dişlide sR > 0,5·h ise sonuç
+UYGUN, değilse YETERSİZ'dir. Rapor hangi dişlinin neyi sağlamadığını sayılarla yazar
+("çark yüzeyi: SH = 0,87 < 1,20").
 
 `module_mm: auto` iken DIN 780'in 1. serisi küçükten büyüğe denenir. Bütün hesap (KV
 dahil) her modülde yeniden yapılır ve UYGUN çıkan ilk modül seçilir. Hiçbiri yetmezse
@@ -314,7 +359,8 @@ faktörlerle verdiği değerdir; tasarımın sınıra ne kadar yakın olduğunu 
 | `width_mm` (b sabit) | mn·(SFmin/SF)^(1/2) | mn·(SHmin/SH) |
 
 SF ve SH iki dişlinin küçüğüdür. Faktörler modülle değiştiği için gerekli modül kesin
-sınır değildir; seçim tablosundaki sonuç esastır.
+sınır değildir; seçim tablosundaki sonuç esastır. Gövde denetimi (sR) bu iki değere
+girmez.
 
 ## Uyarılar ve notlar
 
@@ -323,28 +369,24 @@ Uyarılar kararı değiştirmez. Kodun sonundaki `_1` pinyonu, `_2` çarkı gös
 | Tür | Kod | Koşul |
 |---|---|---|
 | UYARI | `undercut_1`, `_2` | x < x_min − 0,02: diş alttan kesiliyor; kavrama, kesilen kısım düşülerek hesaplanır |
-| UYARI | `interference_1`, `_2` | LF ≥ 0 iken öteki dişlinin başı evolventin başladığı yerin altına iniyor (girişim); çoğu zaman x1 + x2'yi büyütmek gerekir |
+| UYARI | `interference_1`, `_2` | Y − L_öteki < mn·LF: öteki dişlinin başı, bu dişi açan takımdan daha derine iniyor (girişim); çoğu zaman x1 + x2'yi büyütmek gerekir |
 | UYARI | `thin_tip_1`, `_2` | sa < 0,4mn (sertleştirilmiş) ya da 0,25mn |
 | UYARI | `notch_range_1`, `_2` | qs, YSa formülünün geçerli olduğu 1…8 aralığının dışında |
 | UYARI | `low_contact_ratio` | εα + εβ < 1,1 |
+| UYARI | `high_contact_ratio` | εαn > 2: Yε, ZB ve ZD formülleri aynı anda en çok iki diş çiftinin kavradığını kabul eder; sonuç yaklaşıktır |
 | UYARI | `kv_range` | KV elle verilmedi ve xv ≥ 10 (z1 ≥ 50 iken xv ≥ 3) |
 | UYARI | `wide_face` | ψ, kalitenin sınırını aşıyor: kalite 4–6: 19, 7: 11, 8–9: 8, 10–12: 4,5 |
 | UYARI | `pressure_angle` | αwn, 15°…25° dışında |
+| NOT | `thin_rim_1`, `_2` | 0,5 < sR/h < 1,2: gövde ince, diş dibi gerilmesi YB ile büyütüldü |
 | NOT | `low_line_load` | w < 100 N/mm; faktörler düşük yük kuralıyla alındı |
 | NOT | `nonstandard_module` | Verilen modül DIN 780'in 1. serisinde yok |
 | NOT | `reversing_safety` | `reversing: true` ama `safety.root` 2'den küçük verilmiş |
 
-Uyarıların yakalamadığı üç durum:
-
-- **Alttan kesme sınırında girişim.** Girişime yalnız LF ≥ 0 iken bakılır. x, x_min'in en
-  çok 0,02 altındaysa LF eksidir ama alttan kesme uyarısı da verilmez; öteki dişlinin
-  başı temel daireye teğet noktasını geçse bile uyarı çıkmaz. Kavrama oranı bu durumda
-  da kaybolan kısım düşülerek hesaplanır.
-- **εα ≥ 2.** Yε ile ZB/ZD formülleri aynı anda en çok iki diş çiftinin kavradığını
-  kabul eder. αn < 20° ve çok dişli çiftlerde εα 2'yi geçebilir; o zaman sonuç yaklaşıktır.
-- **Elle girilen döküm.** Elle girilen malzemede YX grubu yalnız sert ya da normal olur.
-  mn > 5 mm'de dökme demir için tablodaki adı kullanın ya da YX'i `factors.y_x` ile
-  girin; yoksa YX olması gerekenden büyük çıkar.
+- **Girişim.** Kural alttan kesilmiş dişte (LF eksi) de geçerlidir. LF, takımın düz
+  kenarının indiği yerdir; öteki dişlinin başı oradan derine inmiyorsa takımın açtığı
+  boşlukta kalır.
+- **Büyük kavrama oranı.** αn = 20°'de εαn 2'ye ulaşmaz; küçük kavrama açısı ve çok dişle
+  ulaşır. Helis dişlide εα değil εαn sayılır.
 
 ## Hata mı, YETERSİZ mi?
 
@@ -363,7 +405,10 @@ ama dayanmıyorsa sonuç YETERSİZ'dir.
 | Diş başı dairesi temel dairenin dışına çıkmıyor: da ≤ db | Hata |
 | Diş başı sivri: sa ≤ 0 | Hata |
 | Profil kavrama oranı εα < 1: düz dişli kesintisiz kavramaz, helis dişlide de yöntem εα ≥ 1 ister | Hata |
+| Feder yuvası istenen dişlide delik yok ya da çapı 12 < d ≤ 50 mm dışında | Hata |
+| `cast_iron: true` iken `e_gpa` yok ya da `hardened: true` var | Hata |
 | SF < SFmin ya da SH < SHmin | YETERSİZ |
+| Gövde yetersiz: sR ≤ 0,5·h | YETERSİZ |
 | `module_mm: auto` ile serideki hiçbir modül yetmiyor | YETERSİZ |
 | Alttan kesme, girişim, ince diş başı ve öteki uyarılar | Yalnız uyarı |
 
@@ -386,7 +431,9 @@ ama dayanmıyorsa sonuç YETERSİZ'dir.
 
 Hesapta aralığın alt sınırı kullanılır. Bütün malzemelerde ν = 0,3'tür. Tablo
 [gear_materials.yaml](../gear_sizing/data/gear_materials.yaml) dosyasındadır.
-"Sert." sütunu yüzeyi sertleştirilmiş malzemeyi gösterir.
+"Sert." sütunu yüzeyi sertleştirilmiş malzemeyi gösterir. Yoğunluk kır ve küresel
+grafitli dökme demirde 7200, siyah temper dökümde 7300, öteki bütün malzemelerde
+7850 kg/m³ alınır.
 
 | Grup | Ad | σFM [MPa] | pHlim [MPa] | E [GPa] | YX grubu | Sert. |
 |---|---|---|---|---|---|---|
@@ -442,7 +489,9 @@ Hesapta aralığın alt sınırı kullanılır. Bütün malzemelerde ν = 0,3't�
 - KHβ = 1,25 rijit mil ve yatak içindir. Esnek milde ya da konsol dişlide
   `factors.kh_beta` ile daha büyük değer girin.
 - Ölçüler boşluksuz anma ölçüleridir; diş kalınlığı payı ve yan boşluk yoktur.
-- Dişliler dolu gövdelidir. Feder yuvasıyla diş dibi arasındaki kalınlık denetlenmez.
+- Deliği girilmeyen dişli dolu gövdelidir; feder yuvasıyla diş dibi arasındaki kalınlık
+  denetlenmez. Delikli dişlide denetlenir, milin göbeği desteklemesi sayılmaz.
+- Kütle, gövdesi boşaltılmamış (düz disk) dişli içindir.
 - `lubrication` yoksa ZL = ZV = ZR = 1'dir.
 - Güç kaybı yoktur: T2 = T1·u.
 
@@ -470,7 +519,8 @@ Testlerdeki beklenen değerler programdan bağımsız hesaplanmıştır. Bunlara
 - DIN 3960 (geometri), DIN 3961 (kalite), DIN 3990 (mukavemet), DIN 780 (modül serisi)
 - ISO 6336-1, -2, -3
 - IACS UR M56, *Marine gears – load capacity of involute parallel axis spur and helical
-  gears* (açık erişim): KV, KFβ, ZL, ZV, ZR, ZB/ZD, YX
+  gears* (açık erişim): KV, KFβ, ZL, ZV, ZR, ZB/ZD, YX, YB
+- DIN 6885 (feder yuvası ölçüleri)
 - KHK, *Gear Technical Reference* (açık erişim): geometrinin sayısal örnekleri
 - V. Temiz, *Dişli Çarklar*: KA, malzeme değerleri, genişlik oranı sınırları, KHα ve KFα
 - M. Gediktaş ve ark., *Makina Elemanları Problemleri*: sayısal karşılaştırma örnekleri

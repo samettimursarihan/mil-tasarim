@@ -10,6 +10,7 @@ import yaml
 
 from shaft_sizing.input_loader import (
     AUTO,
+    DesignError,
     InputError,
     _as_number,
     _check_keys,
@@ -18,6 +19,7 @@ from shaft_sizing.input_loader import (
 )
 from shaft_sizing.report import fmt
 
+from .body import keyway_size
 from .formatting import plain
 from .geometry import tool_tip_half_width
 from .models import GearFactors, GearMaterial, GearPairInput, Lubrication, Pair, Tool
@@ -27,9 +29,11 @@ ROOT = "gear_pair"
 REQUIRED = ("speed_rpm", "teeth", "module_mm", "quality", "materials")
 OPTIONAL = {"power_kw", "torque_nm", "width_mm", "width_ratio", "application_factor", "application", "helix_angle_deg",
             "pressure_angle_deg", "profile_shift", "center_distance_mm", "pinion_shift", "tool", "reversing", "safety",
-            "lubrication", "factors"}
+            "lubrication", "factors", "bore_mm", "keyway"}
+REPORT_FIELDS = ("project", "author")
 SHIFT_RANGE = (-1.0, 1.5)
 REVERSING_ROOT_SAFETY = 2.0
+STEEL_E_GPA, STEEL_DENSITY, CAST_DENSITY = 206, 7850, 7200      # elle girilen malzemenin varsayılanları
 AT_LEAST_ONE = ("kv", "kh_beta", "kf_beta", "kh_alpha", "kf_alpha")
 POSITIVE = ("z_l", "z_v", "z_r")
 POSITIVE_PAIRS = ("y_nt", "y_delta_rel", "y_r_rel", "y_x", "z_nt", "z_w", "z_x", "z_bd")
@@ -98,16 +102,26 @@ def _block(gear: dict[str, Any], name: str, required: tuple[str, ...], optional:
 def _parse_material(item: Any, path: str) -> GearMaterial:
     if isinstance(item, dict):
         _check_keys(item, dict.fromkeys(("root_strength_mpa", "contact_strength_mpa")), path,
-                    {"hardened", "e_gpa", "poisson"})
+                    {"hardened", "cast_iron", "e_gpa", "poisson", "density_kg_m3"})
         hardened = _boolean(item.get("hardened", False), f"{path}.hardened")
+        cast = _boolean(item.get("cast_iron", False), f"{path}.cast_iron")
+        if cast and hardened:
+            raise InputError(f"'{path}.cast_iron: true' ile '{path}.hardened: true' birlikte verilemez: YX, dökme demirde ve "
+                             "sertleştirilmiş çelikte ayrı kurala göre alınır.")
+        if cast and "e_gpa" not in item:
+            raise InputError(f"Zorunlu alan eksik: '{path}.e_gpa'. Varsayılan {STEEL_E_GPA} GPa çeliktir; dökme demirin "
+                             "elastiklik modülünü girin: kır dökme demirde yaklaşık 118, temperde 170, küresel grafitlide "
+                             "173 GPa.")
         return GearMaterial(
             name="elle girildi",
             root_strength=_above_zero(item["root_strength_mpa"], f"{path}.root_strength_mpa", "Diş dibi mukavemeti"),
             contact_strength=_above_zero(item["contact_strength_mpa"], f"{path}.contact_strength_mpa",
                                          "Yüzey basıncı mukavemeti"),
-            e_modulus=_above_zero(item.get("e_gpa", 206), f"{path}.e_gpa", "Elastiklik modülü") * 1e3,
+            e_modulus=_above_zero(item.get("e_gpa", STEEL_E_GPA), f"{path}.e_gpa", "Elastiklik modülü") * 1e3,
             poisson=_in_range(item.get("poisson", 0.3), f"{path}.poisson", "Poisson oranı", 0, 0.5),
-            hardened=hardened, size_class="hard" if hardened else "normal")
+            hardened=hardened, size_class="cast" if cast else "hard" if hardened else "normal",
+            density=_above_zero(item.get("density_kg_m3", CAST_DENSITY if cast else STEEL_DENSITY),
+                                f"{path}.density_kg_m3", "Yoğunluk"))
     table = materials()
     name = find_name(item, tuple(table))
     if name is None:
@@ -166,6 +180,36 @@ def _pair(value: Any, path: str, check) -> Pair:
     return check(first, f"{path}[1]"), check(second, f"{path}[2]")
 
 
+def _parse_body(gear: dict[str, Any]) -> tuple[Pair, tuple[bool, bool]]:
+    """(delik çapları, feder yuvaları)"""
+    path = f"{ROOT}.keyway"
+    bore = _pair(gear.get("bore_mm", 0), f"{ROOT}.bore_mm", lambda v, p: _at_least(v, p, "Göbek deliği", 0))
+    keyway = _pair(gear.get("keyway", False), path, _boolean)
+    for name, diameter, cut in zip(("pinyonun", "çarkın"), bore, keyway):
+        if cut and diameter == 0:
+            raise InputError(f"Feder yuvası ('{path}') için delik gerekir; {name} deliği yok. '{ROOT}.bore_mm' girin ya da "
+                             "yuvayı dişli dişli yazın: [false, true] yalnız çarkta yuva açar.")
+        if cut:
+            try:
+                keyway_size(diameter)
+            except DesignError as exc:
+                raise InputError(f"Feder yuvası ('{path}') {name} {plain(diameter)} mm çaplı deliğine açılamaz: DIN 6885 "
+                                 "tablosu 12 < d ≤ 50 mm içindir. Çapı değiştirin ya da o dişliye false yazın.") from exc
+    return bore, keyway
+
+
+def _parse_report(data: dict[str, Any]) -> dict[str, str]:
+    """PDF raporunun kapağı: proje adı ve hazırlayan."""
+    report = data.get("report")
+    if report is None:
+        return {}
+    _check_keys(report, {}, "report", set(REPORT_FIELDS))
+    for name, value in report.items():
+        if value is not None and not isinstance(value, str):
+            raise InputError(f"'report.{name}' bir metin olmalı (girilen: {value!r}).")
+    return {name: (value or "").strip() for name, value in report.items()}
+
+
 def _parse_factors(gear: dict[str, Any]) -> GearFactors:
     given = _block(gear, "factors", (), (*AT_LEAST_ONE, *POSITIVE, *POSITIVE_PAIRS))
     values: dict[str, Any] = {}
@@ -184,7 +228,7 @@ def parse_gear_input(data: Any) -> GearPairInput:
     """Tasarım dosyasından okunmuş sözlüğü (gear_pair dahil, dosyanın tamamı) doğrular."""
     if isinstance(data, dict) and ROOT not in data and ("bearings" in data or "elements" in data):
         raise InputError("Bu bir mil tasarımı; python -m shaft_sizing ile açın.")
-    _check_keys(data, {ROOT: None})
+    _check_keys(data, {ROOT: None}, optional={"report"})
     gear = data[ROOT]
     _check_keys(gear, dict.fromkeys(REQUIRED), ROOT, OPTIONAL)
 
@@ -241,6 +285,7 @@ def parse_gear_input(data: Any) -> GearPairInput:
 
     reversing = _boolean(gear.get("reversing", False), f"{ROOT}.reversing")
     safety = _block(gear, "safety", (), ("root", "flank"))
+    bore, keyway = _parse_body(gear)
     return GearPairInput(
         speed_rpm=speed, teeth=(z1, z2),
         quality=_integer(gear["quality"], f"{ROOT}.quality", "Kalite", 4, 12),
@@ -252,7 +297,8 @@ def parse_gear_input(data: Any) -> GearPairInput:
         root_safety=_at_least(safety.get("root", REVERSING_ROOT_SAFETY if reversing else 1.4), f"{ROOT}.safety.root",
                               "Diş dibi emniyeti SFmin", 1),
         flank_safety=_at_least(safety.get("flank", 1.2), f"{ROOT}.safety.flank", "Yüzey emniyeti SHmin", 1),
-        lubrication=_parse_lubrication(gear), factors=_parse_factors(gear))
+        lubrication=_parse_lubrication(gear), factors=_parse_factors(gear),
+        bore=bore, keyway=keyway, **_parse_report(data))
 
 
 def load_gear_input(path: str | Path) -> GearPairInput:

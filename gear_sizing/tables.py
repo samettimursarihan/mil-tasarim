@@ -83,5 +83,5 @@ def materials() -> dict[str, GearMaterial]:
             table[data["name"]] = GearMaterial(
                 name=data["name"], root_strength=root[0], contact_strength=contact[0], e_modulus=data["e_gpa"] * 1e3,
                 hardened=data["hardened"], size_class=data["size_class"], group=group["name"],
-                root_range=root, contact_range=contact)
+                root_range=root, contact_range=contact, density=float(data["density"]))
     return table

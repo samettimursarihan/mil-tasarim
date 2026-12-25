@@ -227,7 +227,7 @@ def test_files_that_cannot_be_read(tmp_path, content, message):
 
 
 def test_example_files_are_read_from_their_own_folder():
-    assert sorted(p.name for p in EXAMPLES.iterdir()) == ["duz.yaml", "helis.yaml", "modul.yaml"]
+    assert sorted(p.name for p in EXAMPLES.iterdir()) == ["delikli.yaml", "duz.yaml", "helis.yaml", "modul.yaml"]
     assert load_gear_input(EXAMPLES / "duz.yaml") == parse()
 
 
