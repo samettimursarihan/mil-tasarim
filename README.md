@@ -283,7 +283,8 @@ devri için yapılmıştır; kademeli mil, eğim ve gerilmeler için yapılmamı
   içermez.
 - Sıkı geçmede göbek düz halka sayılır; radyal kuvvetin ve devrilme momentinin yüzey basıncına
   etkisi hesaplanmaz.
-- Kamalı kademe iç çaplı düz mil sayılır; bu yüzden gerçek sehim hesaplanandan biraz küçüktür.
+- Kamalı kademe iç çaplı düz mil sayılır; bu yüzden gerçek sehim hesaplanandan biraz küçük, kritik
+  devir biraz büyüktür.
 - Rijitlik hesabında yataklar rijit alınır. Gerçek yataklar esnektir; bu yüzden
   gerçek kritik devir hesaplanandan düşük, gerçek sehim daha büyüktür.
 - Kritik devirde jiroskopik etki yoktur ve yalnız ilk üç mod kontrol edilir.

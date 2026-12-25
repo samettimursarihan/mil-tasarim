@@ -546,8 +546,9 @@ Hesap V. Temiz, Mil-Göbek Bağlantıları'ndan, profiller ISO 14'ten alınmış
 - **Montaj:** Her rulman ve eleman milin en az bir ucundan yerine
   takılabilmelidir. Elemanın oturduğu kademeden mil ucuna kadar o taraftaki
   hiçbir kademe çapı oturma çapından büyük olmamalıdır. Kamalı göbeğin deliği
-  kamaların iç çapındadır; geçeceği kademelerin çapı en çok d olabilir. İki taraf da
-  engelliyse sonuç YETERSİZ olur ("monte edilemez"). Raporda ve parça
+  kamaların iç çapındadır; geçeceği kademelerin çapı en çok d olabilir. Yandaki
+  kademe aynı profille kamalı olsa da çapı D sayılır; kamalar uç uca gelse bile göbek o yandan
+  takılmaz kabul edilir. İki taraf da engelliyse sonuç YETERSİZ olur ("monte edilemez"). Raporda ve parça
   listesinde her elemanın takılabildiği uç yazılır (sol / sağ / iki uçtan).
   Monte edilemeyen elemanın parça listesindeki durumu da YETERSİZ olur. Rulmanın
   hesap adımlarında "Seçim sonucu: UYGUN; montaj: YETERSİZ" gibi iki sonuç ayrı yazılır.
@@ -796,6 +797,9 @@ kadar aşıldığı yazılır.
   kalın millerde sehim düşük, kritik devirler (özellikle ikinci ve üçüncü) yüksek çıkar.
 - **Kamalı kademe iç çaplı düz mil sayılır.** I, A, kütle ve burulma açısı d ile hesaplanır. Bu güvenli taraftadır; gerçek
   sehim biraz daha küçüktür. Örneğin 8×36×42 profilinin gerçek eğilme rijitliği Ø36 düz milinkinden yaklaşık %39 büyüktür.
+  Gerçek kritik devir de hesaplanandan yüksektir (bu profilde en çok %18). Mil birinci kritik devrin üstünde
+  çalışacaksa bu güvenli tarafta değildir: gerçek n/n_kr hesaplanandan küçüktür, yasak bölgenin üst sınırına
+  pay bırakın.
 - Kademe geçişinde kesit birden değişir. Omuz yakınındaki gerilme dağılımının rijitliğe
   etkisi hesaba katılmaz.
 - Sehim eleman kuvvetlerinden ve ek kuvvetlerden hesaplanır; ağırlıkların sehmi katılmaz.
