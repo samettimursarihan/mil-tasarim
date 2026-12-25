@@ -15,6 +15,7 @@ from .models import FatigueMaterial, LoadCase, NotchSection, ShaftInput, ShaftRe
 from .notch import (
     KIND_KEYWAY,
     KIND_PRESS,
+    KIND_SPLINE,
     KIND_STEP,
     MAX_D_RATIO,
     MIN_R_T,
@@ -23,6 +24,7 @@ from .notch import (
     step_factors,
     strength_factors,
 )
+from .spline import SplineProfile, step_profiles, strength_steps
 
 TAN36 = math.tan(math.radians(36.0))
 ZERO_REL_TOL = 1e-9          # |M| < 1e-9·M_max → M = 0, |T| < 1e-9·T → T = 0
@@ -301,6 +303,7 @@ class SectionResult:
     status: str
     warnings: tuple[str, ...]
     factors: NotchFactors | None = None     # hesaplanan βk'ler; elle girilen βk'de None
+    profile: SplineProfile | None = None    # diameter kamaların iç çapıysa kamalı kademenin profili
 
     @property
     def unloaded(self) -> bool:
@@ -379,8 +382,18 @@ def section_factors(inp: ShaftInput, section: NotchSection) -> NotchFactors | No
     fat = inp.fatigue
     if section.notch != KIND_STEP:
         return strength_factors(section.notch, fat.material.tensile_strength)
-    d1, d2 = next((left, right) for x, left, right in step_transitions(fat.steps) if abs(x - section.x) <= POSITION_TOL)
-    return step_factors(d1, d2, section.radius, inp.yield_strength)
+    big = next(max(left, right) for x, left, right in step_transitions(fat.steps) if abs(x - section.x) <= POSITION_TOL)
+    small, _ = diameter_at(strength_steps(inp), section.x)      # kamalı kademede iç çap
+    return step_factors(small, big, section.radius, inp.yield_strength)
+
+
+def section_profile(inp: ShaftInput, x: float) -> SplineProfile | None:
+    """x'teki hesap çapı bir kamalı kademenin iç çapıysa o kademenin profili."""
+    if not inp.splines:
+        return None
+    small, _ = diameter_at(strength_steps(inp), x)
+    return next((p for s, p in step_profiles(inp) if p is not None and p.inner == small
+                 and s.start - POSITION_TOL <= x <= s.end + POSITION_TOL), None)
 
 
 def _notch_warnings(name: str, factors: NotchFactors | None) -> list[str]:
@@ -400,11 +413,13 @@ def connection_warnings(inp: ShaftInput) -> list[str]:
     names = element_names(inp)
     texts = []
     for connections, wrong, right, how in ((inp.press_fits, KIND_KEYWAY, KIND_PRESS, "sıkı geçmeyle"),
-                                           (inp.keys, KIND_PRESS, KIND_KEYWAY, "federle")):
+                                           (inp.keys, KIND_PRESS, KIND_KEYWAY, "federle"),
+                                           (inp.splines, KIND_KEYWAY, KIND_SPLINE, "kamalarla"),
+                                           (inp.splines, KIND_PRESS, KIND_SPLINE, "kamalarla")):
         for spec in connections:
             x = inp.elements[spec.element_index].x
             for s in inp.fatigue.sections:
-                known = s.auto or wrong == KIND_KEYWAY      # federli elemanda serbest metne bakılmaz
+                known = s.auto or right != KIND_KEYWAY      # federli elemanda serbest metne bakılmaz
                 if abs(s.x - x) <= POSITION_TOL and known and normalize_notch(s.notch) == wrong:
                     fix = "çentik türünü" if s.auto else "çentik türünü ve βk'yi"
                     texts.append(f"{s.name}: çentik türü {wrong}, ama {names[spec.element_index].lower()} mile {how} "
@@ -415,7 +430,7 @@ def connection_warnings(inp: ShaftInput) -> list[str]:
 def analyze_section(inp: ShaftInput, res: ShaftResult, section: NotchSection, b1: float) -> SectionResult:
     fat = inp.fatigue
     assert fat is not None
-    d, on_boundary = diameter_at(fat.steps, section.x)
+    d, on_boundary = diameter_at(strength_steps(inp), section.x)
     factors = section_factors(inp, section)
     beta = section.beta_k if factors is None else factors
     warnings: list[str] = _notch_warnings(section.name, factors)
@@ -456,6 +471,7 @@ def analyze_section(inp: ShaftInput, res: ShaftResult, section: NotchSection, b1
         status=status,
         warnings=tuple(dict.fromkeys(warnings)),
         factors=factors,
+        profile=section_profile(inp, section.x),
     )
 
 

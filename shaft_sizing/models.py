@@ -156,6 +156,20 @@ class PressFitInput:
 
 
 @dataclass(frozen=True)
+class SplineInput:
+    """Kamalı mil. Elemanın oturduğu kademenin çapı kamaların dış çapıdır; kamalar kademe boyunca açılır."""
+    name: str
+    location: str | int          # eski biçimde 'gear' | 'coupling', yeni biçimde elemanın sırası 1 | 2
+    hub_width: float             # göbek genişliği b [m]
+    p_allow: float               # yan yüzeyde izin verilen basınç p_em [Pa]
+    centering: str = "inner"     # 'inner' içten | 'side' yandan
+
+    @property
+    def element_index(self) -> int:
+        return _ELEMENT_INDEX[self.location]
+
+
+@dataclass(frozen=True)
 class FilletInput:
     x: float                     # kademe geçişinin konumu [m]
     radius: float                # r [m]
@@ -199,7 +213,8 @@ class ShaftInput:
     fatigue: FatigueInput | None = None   # 2. aşama (isteğe bağlı)
     bearing_design: BearingDesignInput | None = None   # 3. aşama (isteğe bağlı)
     keys: tuple[KeyInput, ...] = ()                    # 3. aşama (isteğe bağlı)
-    press_fits: tuple[PressFitInput, ...] = ()         # 3. aşama (isteğe bağlı); bir elemanda ya feder ya sıkı geçme
+    press_fits: tuple[PressFitInput, ...] = ()         # 3. aşama (isteğe bağlı)
+    splines: tuple[SplineInput, ...] = ()              # 3. aşama (isteğe bağlı); bir elemanda tek bağlantı olur
     cad: CadInput | None = None                        # 4. aşama (isteğe bağlı)
     stiffness: StiffnessInput | None = None            # 5. aşama (isteğe bağlı)
     bearings_swapped: bool = False                     # girdide A yatağı B'nin sağındaydı

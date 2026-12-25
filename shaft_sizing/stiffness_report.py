@@ -11,6 +11,7 @@ from .fatigue import STATUS_FAIL
 from .models import ShaftInput
 from .report import case_note, fmt, ratio_name
 from .selection import STATUS_OK
+from .spline import step_profiles
 from .stiffness import (
     RPM,
     CaseBending,
@@ -83,7 +84,7 @@ def stiffness_rows(r: StiffnessResult) -> list[list[str]]:
         ["En büyük |eğim|, tüm mil", slope(r.slope_max._replace(value=abs(r.slope_max.value))),
          _where(r, r.slope_max), t_limit, state(r.slope_ok)],
         ["Burulma, ortalama", f"{fmt(r.twist_mean, 5)} rad/m", _between(r), NO_CHECK, NO_CHECK],
-        ["Burulma, en büyük yerel", f"{fmt(worst.rate, 5)} rad/m", f"Ø{num_mm(worst.diameter)} kademesi",
+        ["Burulma, en büyük yerel", f"{fmt(worst.rate, 5)} rad/m", worst.place,
          f"{tr_g(r.twist_limit)} rad/m", STATUS_OK if r.twist_ok else KIND_WARNING],
     ]
 
@@ -176,10 +177,14 @@ def print_stiffness_report(inp: ShaftInput, r: StiffnessResult, overall: str,
     else:
         out(f"Euler-Bernoulli kiriş elemanları (basit kiriş teorisi, kayma etkisi kapalı): {mesh}")
     out("I = πd⁴/64, A = πd²/4, kütle/boy = ρ·A")
-    for s in fat.steps:
-        i = second_moment(s.diameter)
-        out(f"  {num_mm(s.start)}…{num_mm(s.end)} mm, Ø{num_mm(s.diameter)}: I = {fmt(i * 1e12, 0)} mm⁴, "
-            f"E·I = {fmt(st.e_modulus * i, 1)} N·m², kütle/boy = {fmt(st.density * area(s.diameter), 3)} kg/m")
+    if inp.splines:
+        out("Kamalı kademede d kamaların iç çapıdır; I, A ve kütle onunla hesaplanır.")
+    for s, profile in step_profiles(inp):
+        d = s.diameter if profile is None else profile.inner
+        spline = "" if profile is None else f" ({profile.name}), iç çap Ø{num_mm(d)}"
+        i = second_moment(d)
+        out(f"  {num_mm(s.start)}…{num_mm(s.end)} mm, Ø{num_mm(s.diameter)}{spline}: I = {fmt(i * 1e12, 0)} mm⁴, "
+            f"E·I = {fmt(st.e_modulus * i, 1)} N·m², kütle/boy = {fmt(st.density * area(d), 3)} kg/m")
 
     _heading(out, "2. Sehim ve eğim")
     if inp.basic:
@@ -225,12 +230,13 @@ def print_stiffness_report(inp: ShaftInput, r: StiffnessResult, overall: str,
     torque = r.twist[0].rate * st.g_modulus * 2 * second_moment(r.twist[0].diameter)
     out("φ = Σ T·L/(G·Ip), Ip = πd⁴/32, yerel değer = T/(G·Ip)")
     for s in r.twist:
-        out(f"  {num_mm(s.start)}…{num_mm(s.end)} mm, Ø{num_mm(s.diameter)}: T/(G·Ip) = {fmt(torque, 3)}/({g_gpa}·10⁹·"
+        spline = f" ({s.profile} kademesi, iç çap)" if s.profile else ""
+        out(f"  {num_mm(s.start)}…{num_mm(s.end)} mm, Ø{num_mm(s.diameter)}{spline}: T/(G·Ip) = {fmt(torque, 3)}/({g_gpa}·10⁹·"
             f"{sci(2 * second_moment(s.diameter))}) = {fmt(s.rate, 5)} rad/m, φ = {sci(s.angle)} rad")
     length = sum(s.end - s.start for s in r.twist)
     out(f"  φ = {sci(r.angle)} rad, ortalama = φ/L = {sci(r.angle)}/{fmt(length, 3)} = {fmt(r.twist_mean, 5)} rad/m")
     worst = r.twist_worst
-    out(f"  en büyük yerel = {fmt(worst.rate, 5)} rad/m (Ø{num_mm(worst.diameter)} kademesi) "
+    out(f"  en büyük yerel = {fmt(worst.rate, 5)} rad/m ({worst.place}) "
         f"{'≤' if r.twist_ok else '>'} {tr_g(r.twist_limit)} rad/m → {STATUS_OK if r.twist_ok else KIND_WARNING}")
     out(f"  Sınırı sağlayan düz mil çapı: d = [32T/(π·G·φ')]^(1/4) = {fmt(r.twist_diameter * 1e3)} mm")
     out("  Burulma sınırı öneridir; aşılması genel sonucu değiştirmez.")

@@ -26,6 +26,7 @@ from .elements import element_names
 from .fatigue import MISSING_SUFFIX, STATUS_FAIL
 from .models import PointForce, ShaftInput, ShaftResult, ShaftStep
 from .selection import STATUS_OK
+from .spline import step_profiles, strength_steps
 
 MIN_ELEMENTS = 120       # en büyük eleman boyu = mil boyu / MIN_ELEMENTS
 MODE_COUNT = 3
@@ -419,10 +420,16 @@ class TwistSegment:
     end: float
     diameter: float
     rate: float                  # T/(G·Ip) [rad/m]
+    profile: str = ""            # kamalı kademede kama profili; diameter o zaman iç çaptır
 
     @property
     def angle(self) -> float:
         return self.rate * (self.end - self.start)
+
+    @property
+    def place(self) -> str:
+        """'Ø35 kademesi' ya da '6×26×30 kademesi'."""
+        return f"{self.profile or f'Ø{num_mm(self.diameter)}'} kademesi"
 
 
 class SimpleBeam(NamedTuple):
@@ -598,7 +605,7 @@ class StiffnessResult:
     def twist_text(self) -> str:
         w = self.twist_worst
         return (f"Burulma: ortalama {tr(self.twist_mean, 4)}, en büyük {tr(w.rate, 4)} rad/m "
-                f"(Ø{num_mm(w.diameter)} kademesi); önerilen sınır {tr_g(self.twist_limit)} rad/m.")
+                f"({w.place}); önerilen sınır {tr_g(self.twist_limit)} rad/m.")
 
     @property
     def notices(self) -> tuple[Notice, ...]:
@@ -644,12 +651,21 @@ def twist_segments(steps: tuple[ShaftStep, ...], x1: float, x2: float, torque: f
     return tuple(result)
 
 
+def shaft_twist(inp: ShaftInput, torque: float) -> tuple[TwistSegment, ...]:
+    """İki eleman arasındaki burulma; kamalı kademede iç çapla."""
+    x1, x2 = (e.x for e in inp.elements)
+    segments = twist_segments(strength_steps(inp), x1, x2, torque, inp.stiffness.g_modulus)
+    splined = [(s, p.name) for s, p in step_profiles(inp) if p is not None]
+    return tuple(replace(t, profile=next((name for s, name in splined if s.start - GEOM_TOL <= t.start
+                                          and t.end <= s.end + GEOM_TOL), "")) for t in segments)
+
+
 def solve_bending(inp: ShaftInput, res: ShaftResult, shear: bool,
                   max_length: float | None = None) -> tuple[Beam, tuple[CaseBending, ...], list[float]]:
     """Kiriş modeli, yük durumlarının sehimleri ve doğal frekanslar. shear False ise basit kiriş teorisi."""
-    st, fat = inp.stiffness, inp.fatigue
+    st = inp.stiffness
     bearings, elements = (inp.bearing_a_x, inp.bearing_b_x), tuple(e.x for e in inp.elements)
-    beam = build_beam(fat.steps, bearings, [*elements, *(e.x for e in inp.extra_loads)], st.e_modulus, st.density,
+    beam = build_beam(strength_steps(inp), bearings, [*elements, *(e.x for e in inp.extra_loads)], st.e_modulus, st.density,
                       list(zip(elements, st.masses)), max_length, st.g_modulus if shear else None)
     directions = [plane_direction(c.forces) for c in res.cases]
     if None in directions:          # durumlardan biri bile iki düzlemliyse hepsi bileşenleriyle çözülür
@@ -690,7 +706,7 @@ def analyze_stiffness(inp: ShaftInput, res: ShaftResult, max_length: float | Non
         deflection_limit=st.deflection_ratio * (xb - xa), slope_limit=st.slope_limit,
         speed=speed, critical=tuple(critical), zone=(low, high),
         hand_index=hand_index, hand_stiffness=hand_stiffness, hand_speed=hand_speed,
-        twist=twist_segments(fat.steps, x1, x2, torque, st.g_modulus), twist_limit=st.twist_limit,
+        twist=shaft_twist(inp, torque), twist_limit=st.twist_limit,
         twist_diameter=(32 * torque / (math.pi * st.g_modulus * st.twist_limit)) ** 0.25,
         names=names, kinds=kinds,
         places=(("A yatağı", xa), ("B yatağı", xb), (names[0].lower(), x1), (names[1].lower(), x2),

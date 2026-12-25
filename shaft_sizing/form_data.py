@@ -20,10 +20,11 @@ from .fatigue import TORSION_TYPES
 from .fatigue_tables import SURFACE_NAMES, ascii_key, normalize_surface
 from .input_loader import AUTO, BEARING_NAMES, MASS_FIELDS, MASS_LIST, InputError, is_auto, parse_input
 from .press_fit import FITS
+from .spline import CENTERING_INNER, CENTERING_SIDE
 
 MAX_YAML_BYTES = 1024 * 1024
 KEY_LOCATIONS = ("gear", "coupling")     # formda 1. ve 2. elemanın bağlantı alanlarının ön eki
-NO_JOINT, KEY_JOINT, PRESS_JOINT = JOINT_CHOICES = ("Yok", "Feder", "Sıkı geçme")
+NO_JOINT, KEY_JOINT, PRESS_JOINT, SPLINE_JOINT = JOINT_CHOICES = ("Yok", "Feder", "Sıkı geçme", "Kamalı mil")
 KEY_FORMS = ("A", "B")
 CUSTOM_TORSION = "Özel oran"
 TORSION_CHOICES = (*TORSION_TYPES, CUSTOM_TORSION)
@@ -85,6 +86,9 @@ PRESS_OPTIONS: dict[str, tuple[str, float]] = {
     "hub_expansion_um_m_k": ("göbeğin ısıl genleşmesi", 12.0),
 }
 FIT_CHOICES: dict[str, str] = {"Otomatik": AUTO, **{fit: fit for fit in FITS}}
+# Kamalı mil: alan → hata mesajındaki ad; varsayılanları yoktur
+SPLINE_FIELDS: dict[str, str] = {"hub_width_mm": "göbek genişliği", "p_allow_mpa": "p_em"}
+CENTERING_CHOICES: dict[str, str] = {"İçten": CENTERING_INNER, "Yandan": CENTERING_SIDE}
 MASS_SLOTS = tuple(MASS_FIELDS)          # formda 1. ve 2. elemanın kütle alanları; varsayılanları yoktur
 # alan → (hata mesajındaki ad, varsayılan)
 STIFFNESS_FIELDS: dict[str, tuple[str, float]] = {
@@ -130,12 +134,21 @@ def press_titles(names: tuple[str, str]) -> dict[str, str]:
     return {loc: f"{name} sıkı geçmesi" for loc, name in zip(KEY_LOCATIONS, names)}
 
 
+def spline_titles(names: tuple[str, str]) -> dict[str, str]:
+    """Kamalı mil alanlarının ön eki → bağlantının varsayılan adı: 'Dişli kamaları'."""
+    return {loc: f"{name} kamaları" for loc, name in zip(KEY_LOCATIONS, names)}
+
+
 def key_fields(loc: str) -> list[str]:
     return [f"{loc}_key_{f}" for f in ("name", "form", *KEY_FIELDS)]
 
 
 def press_fields(loc: str) -> list[str]:
     return [f"{loc}_press_{f}" for f in ("name", *PRESS_FIELDS, "fit", *PRESS_OPTIONS)]
+
+
+def spline_fields(loc: str) -> list[str]:
+    return [f"{loc}_spline_{f}" for f in ("name", *SPLINE_FIELDS, "centering")]
 
 
 def masses_needed(names: tuple[str, str]) -> str:
@@ -145,7 +158,7 @@ def masses_needed(names: tuple[str, str]) -> str:
 def change_kinds(old: dict[str, Any], form: dict[str, Any]) -> dict[str, Any]:
     """Eleman türü değişince yeni form: yazılanlar durur, adı değiştirilmemiş bağlantılar yeni türün adını alır."""
     result = dict(form)
-    for joint, titles in (("key", key_titles), ("press", press_titles)):
+    for joint, titles in (("key", key_titles), ("press", press_titles), ("spline", spline_titles)):
         before, after = (titles(names_for_kinds(form_kinds(f))) for f in (old, form))
         for loc in KEY_LOCATIONS:
             if (form[f"{loc}_{joint}_name"] or "").strip() in ("", before[loc]):
@@ -329,7 +342,7 @@ def _convert_elements(top: dict[str, Any], listed: bool) -> dict[str, Any]:
 
 
 def _by_location(value: Any, fields: set[str], listed: bool) -> dict[str, dict[str, Any]]:
-    """Feder ya da sıkı geçme listesi: elemanın ön eki (KEY_LOCATIONS) → bağlantının alanları."""
+    """Feder, sıkı geçme ya da kamalı mil listesi: elemanın ön eki (KEY_LOCATIONS) → bağlantının alanları."""
     result: dict[str, dict[str, Any]] = {}
     for item in _list(value):
         if not isinstance(item, dict):
@@ -349,7 +362,7 @@ def _convert(data: Any) -> dict[str, Any]:
     top = _dict(data, {p.split(".")[0] for p, _ in BASE_FIELDS.values()}
                 | {"elements" if listed else kind for kind in DEFAULT_KINDS}
                 | {"rotation", "power_input", "extra_loads"}
-                | {"fatigue", "bearings_design", "keys", "press_fits", "cad", "stiffness"})
+                | {"fatigue", "bearings_design", "keys", "press_fits", "splines", "cad", "stiffness"})
     form = _convert_elements(top, listed)
     names = names_for_kinds(form_kinds(form))
     for block, optional in (("bearings", {"locating"}), ("material", set())):
@@ -385,11 +398,19 @@ def _convert(data: Any) -> dict[str, Any]:
 
     keys = _by_location(top.get("keys"), {"form", *KEY_FIELDS}, listed)
     presses = _by_location(top.get("press_fits"), {"fit", *PRESS_FIELDS, *PRESS_OPTIONS}, listed)
-    if set(keys) & set(presses):
+    splines = _by_location(top.get("splines"), {"centering", *SPLINE_FIELDS}, listed)
+    if len({*keys, *presses, *splines}) < len(keys) + len(presses) + len(splines):       # bir elemanda iki bağlantı
         raise _NotRepresentable
-    titles, press_names = key_titles(names), press_titles(names)
+    form["keep_listed"] = listed and bool(splines)       # form_to_data: 'elements' ile açılan kamalı milli dosya
+    titles, press_names, spline_names = key_titles(names), press_titles(names), spline_titles(names)
     for loc in KEY_LOCATIONS:
-        form[f"{loc}_joint"] = KEY_JOINT if loc in keys else PRESS_JOINT if loc in presses else NO_JOINT
+        form[f"{loc}_joint"] = next((joint for joint, items in ((KEY_JOINT, keys), (PRESS_JOINT, presses),
+                                                                (SPLINE_JOINT, splines)) if loc in items), NO_JOINT)
+        item = splines.get(loc, {})
+        form[f"{loc}_spline_name"] = _text(item.get("name")) if loc in splines else spline_names[loc]
+        form[f"{loc}_spline_centering"] = _chosen(item.get("centering", CENTERING_INNER), CENTERING_CHOICES)
+        for field in SPLINE_FIELDS:
+            form[f"{loc}_spline_{field}"] = _number(item.get(field))
         item = presses.get(loc, {})
         form[f"{loc}_press_name"] = _text(item.get("name")) if loc in presses else press_names[loc]
         form[f"{loc}_press_fit"] = _chosen(AUTO if is_auto(item.get("fit", AUTO)) else item["fit"], FIT_CHOICES)
@@ -549,11 +570,21 @@ def _press_item(form: dict[str, Any], loc: str, title: str, location: str | int)
     return item
 
 
+def _spline_item(form: dict[str, Any], loc: str, title: str, location: str | int) -> dict[str, Any]:
+    """Kamalı milin dosyadaki karşılığı. Merkezleme yalnız yandan ise yazılır."""
+    item = {"name": (form[f"{loc}_spline_name"] or "").strip() or title, "location": location,
+            **{f: _required(form[f"{loc}_spline_{f}"], f"{title}, {label}") for f, label in SPLINE_FIELDS.items()}}
+    if (centering := CENTERING_CHOICES[form[f"{loc}_spline_centering"]]) != CENTERING_INNER:
+        item["centering"] = centering
+    return item
+
+
 def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
     """Formu parse_input'a verilecek YAML sözlüğüne çevirir. Boş zorunlu alanda InputError verir.
 
     Tek düz dişli ve kaplinden oluşan, yeni seçeneklerin hepsi varsayılanında duran tasarım eski biçimde
-    ('gear' ve 'coupling'), öbürleri 'elements' listesiyle yazılır.
+    ('gear' ve 'coupling'), öbürleri 'elements' listesiyle yazılır. 'elements' ile açılmış kamalı milli tasarımın
+    biçimi değişmez.
     Rijitlik kütleleri eksikse 'stiffness' bloğu yazılmaz (bkz. stiffness_pending)."""
     data: dict[str, Any] = {}
     names = names_for_kinds(form_kinds(form))
@@ -563,8 +594,10 @@ def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
     for field, (path, label) in BASE_FIELDS.items():
         if field == "yield_strength_mpa":        # dosyada elemanlar yatakların arkasından gelir
             items = _element_items(form, names)
+            splined = any(form[f"{loc}_joint"] == SPLINE_JOINT for loc in KEY_LOCATIONS)
             old = (form_kinds(form) == DEFAULT_KINDS and options == DEFAULT_OPTIONS and form["locating"] == "A"
-                   and not extra and not {"helix_angle_deg", "mesh_angle_deg"} & set(items[0]))
+                   and not extra and not {"helix_angle_deg", "mesh_angle_deg"} & set(items[0])
+                   and not (form["keep_listed"] and splined))
             if old:
                 data.update({item.pop("type"): item for item in items})
             else:
@@ -615,6 +648,11 @@ def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
                if form[f"{loc}_joint"] == PRESS_JOINT]
     if presses:
         data["press_fits"] = presses
+    splines = [_spline_item(form, loc, title, loc if old else number)
+               for number, (loc, title) in enumerate(spline_titles(names).items(), start=1)
+               if form[f"{loc}_joint"] == SPLINE_JOINT]
+    if splines:
+        data["splines"] = splines
 
     cad: dict[str, Any] = {}
     if form["geometry_on"]:

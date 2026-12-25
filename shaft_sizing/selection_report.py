@@ -6,7 +6,7 @@ import math
 from collections.abc import Callable
 from pathlib import Path
 
-from .assembly import AxialSupport, num_mm
+from .assembly import SIDE_BOTH, AxialSupport, num_mm
 from .bearings import (
     BEARING_KIND_NAMES,
     RADIAL_FACTOR,
@@ -23,8 +23,18 @@ from .input_loader import DEFAULT_CATALOG
 from .keys import KeyResult
 from .models import ShaftInput
 from .press_fit import FitCandidate, PressFitResult
-from .report import case_note, fmt, key_axial_note, key_torsion_note, num, ratio_name
+from .report import (
+    case_note,
+    fmt,
+    key_axial_note,
+    key_torsion_note,
+    num,
+    ratio_name,
+    spline_axial_note,
+    spline_torsion_note,
+)
 from .selection import CarriedAxial, SelectionResult
+from .spline import CENTERING_NAMES, SplineCheck, SplineResult
 from .stiffness import StiffnessResult, sci
 
 MM = 1e3
@@ -310,6 +320,38 @@ def _print_press_fit(out, p: PressFitResult, mount: str | None) -> None:
         out(f"  Sonuç: {p.status}{tail}")
 
 
+def _print_spline_check(out, s: SplineResult, c: SplineCheck) -> None:
+    p, b, k, limit = c.profile, num_mm(s.spec.hub_width), num(s.share), num(s.spec.p_allow * MPA)
+    d, big, h, force = num_mm(p.inner), num_mm(p.outer), num_mm(p.height), fmt(c.force)
+    out(f"  Profil (ISO 14, {p.series}): z×d×D = {p.name}, kama genişliği B = {num_mm(p.width)} mm")
+    out(f"    r_m = (d + D)/4 = ({d} + {big})/4 = {num_mm(p.mean_radius)} mm")
+    out(f"    h = (D − d)/2 = ({big} − {d})/2 = {h} mm")
+    out(f"    Ft = T/r_m = {fmt(s.torque, 3)}/({num_mm(p.mean_radius)}·10⁻³) = {force} N")
+    out(f"    p = Ft/(h·b·z·k) = {force}/({h}·{b}·{p.teeth}·{k}) = {fmt(c.pressure * MPA)} MPa "
+        f"{'≤' if c.status != STATUS_FAIL else '>'} {limit} MPa")
+    out(f"    l_ger = Ft/(h·z·k·p_em) = {force}/({h}·{p.teeth}·{k}·{limit}) = {fmt(c.required_length * MM)} mm "
+        f"{'≤' if c.status != STATUS_FAIL else '>'} b = {b} mm")
+
+
+def _print_spline(out, s: SplineResult, mount: str | None) -> None:
+    out("")
+    out(f"■ {s.spec.name} – {s.element.lower()}, x = {fmt(s.x * MM, 1)} mm, D = {num_mm(s.seat.diameter)} mm, göbek "
+        f"{num_mm(s.spec.hub_width)} mm ({fmt(s.hub_start * MM, 1)}…{fmt(s.hub_end * MM, 1)} mm)")
+    out(f"  Kamalar kademe boyunca açılır: {num_mm(s.seat.start)}…{num_mm(s.seat.end)} mm")
+    out(f"  Merkezleme: {CENTERING_NAMES[s.spec.centering]}; yükü taşıyan kamaların payı k = {num(s.share)}")
+    if len(s.tried) > 1:
+        out(f"  D = {num_mm(s.seat.diameter)} mm'de iki profil var; {s.tried[0].profile.name} yetmedi, "
+            f"{s.profile.name} denendi.")
+    for check in s.tried:
+        _print_spline_check(out, s, check)
+    out(f"  Takılacağı uç: {mount or 'monte edilemez'}")
+    tail = f" ({'; '.join(s.reasons)})" if s.reasons else ""
+    if mount is None:
+        out(f"  Seçim sonucu: {s.status}{tail}; montaj: {STATUS_FAIL}")
+    else:
+        out(f"  Sonuç: {s.status}{tail}")
+
+
 def _carried_text(c: CarriedAxial) -> str:
     return (f"{c.label}: {fmt(c.force)} N {axial_text(c.direction)}{case_note(c.ratio)} → sıkı geçme taşır, kayma "
             "hesabına katıldı.")
@@ -335,7 +377,7 @@ def print_selection_report(inp: ShaftInput, sres: SelectionResult, out: Callable
     speed_rpm = inp.omega * 60.0 / (2.0 * math.pi)
     out("")
     out("=" * 64)
-    out(f"3. AŞAMA – RULMAN VE {'MİL-GÖBEK BAĞLANTISI' if sres.press_fits else 'FEDER'} SEÇİMİ")
+    out(f"3. AŞAMA – RULMAN VE {'FEDER' if only_keys(sres) else 'MİL-GÖBEK BAĞLANTISI'} SEÇİMİ")
     out("=" * 64)
 
     if sres.bearings:
@@ -353,24 +395,30 @@ def print_selection_report(inp: ShaftInput, sres: SelectionResult, out: Callable
         for b in sres.bearings:
             _print_bearing(out, b, speed_rpm, bd.life_hours, sres.mount_side(f"Yatak {b.label}"))
 
-    if sres.keys or sres.press_fits:
-        _heading(out, "2. Mil-göbek bağlantıları" if sres.press_fits else "2. Federler")
-        if (note := key_torsion_note(inp)) is not None:
-            out(f"Not: {note}")
-        if (note := key_axial_note(inp)) is not None:
-            out(f"Not: {note}")
+    if sres.keys or sres.press_fits or sres.splines:
+        _heading(out, "2. Federler" if only_keys(sres) else "2. Mil-göbek bağlantıları")
+        for note in (key_torsion_note(inp), key_axial_note(inp), spline_torsion_note(inp), spline_axial_note(inp)):
+            if note is not None:
+                out(f"Not: {note}")
         for k in sres.keys:
             _print_key(out, k)
         for p in sres.press_fits:
             _print_press_fit(out, p, sres.mount_side(p.element))
+        for s in sres.splines:
+            _print_spline(out, s, sres.mount_side(s.element))
 
     _heading(out, "3. Montaj kontrolü")
     out("Koşul: oturma kademesinden mil ucuna kadar o taraftaki hiçbir kademe çapı oturma çapından büyük olmamalı.")
+    if sres.splines:
+        out("Kamalı göbeğin deliği kamaların iç çapındadır; geçeceği kademelerin çapı en çok bu kadar olabilir.")
     for m in sres.mounting:
         left = "uygun" if m.from_left else "engel var"
         right = "uygun" if m.from_right else "engel var"
-        result = f"{m.side} uçtan takılır" if m.side else "monte edilemez → YETERSİZ"
-        out(f"  {m.label:<8} x = {fmt(m.x * MM, 1):>6} mm, Ø{num_mm(m.seat_diameter)}: "
+        # Kamalı mil yokken satır önceki sürümlerdeki gibi kalır ("iki uçtan uçtan")
+        ends = m.side if sres.splines and m.side == SIDE_BOTH else f"{m.side} uçtan"
+        result = f"{ends} takılır" if m.side else "monte edilemez → YETERSİZ"
+        bore = "" if m.bore is None else f", iç çap {num_mm(m.bore)}"
+        out(f"  {m.label:<8} x = {fmt(m.x * MM, 1):>6} mm, Ø{num_mm(m.seat_diameter)}{bore}: "
             f"sol {left}, sağ {right} → {result}")
 
     _heading(out, "4. Çakışma kontrolü (rulman ve göbek genişlikleri)")
@@ -438,9 +486,24 @@ def print_parts_list(sres: SelectionResult, out: Callable[[str], None] = print) 
         vals = "; ".join(p.reasons)[:44] if p.chosen is None else \
             ", ".join(f"{name}={value}" for name, value in _press_values(p.chosen))
         out(f"{p.element:<14} {PRESS_PART:<10} {p.fit or '–':<12} {vals:<44} {mount:<15} {sres.part_status(p)}")
+    for s in sres.splines:
+        mount = sres.mount_side(s.element) or "monte edilemez"
+        out(f"{s.element:<14} {SPLINE_PART:<10} {s.profile.name:<12} {_spline_values(s):<44} {mount:<15} "
+            f"{sres.part_status(s)}")
 
 
 PRESS_PART = "Sıkı geçme"
+SPLINE_PART = "Kamalı mil"
+
+
+def only_keys(sres: SelectionResult) -> bool:
+    """Bağlantıların hepsi feder: başlıklar o zaman yalnız federden söz eder."""
+    return not (sres.press_fits or sres.splines)
+
+
+def _spline_values(s: SplineResult) -> str:
+    sign = ">" if s.reasons else "≤"
+    return f"p = {fmt(s.pressure * MPA)} {sign} {num(s.spec.p_allow * MPA)} MPa, l_ger = {fmt(s.required_length * MM)} mm"
 
 
 def _press_values(c: FitCandidate) -> list[tuple[str, str]]:
@@ -478,6 +541,9 @@ def part_rows(sres: SelectionResult) -> list[list[str]]:
             ", ".join(f"{name} = {value}" for name, value in _press_values(p.chosen))
         rows.append([p.element, PRESS_PART, p.fit or "–", values, sres.mount_side(p.element) or "monte edilemez",
                      sres.part_status(p)])
+    for s in sres.splines:
+        rows.append([s.element, SPLINE_PART, s.profile.name, _spline_values(s),
+                     sres.mount_side(s.element) or "monte edilemez", sres.part_status(s)])
     return rows
 
 
@@ -492,7 +558,7 @@ def failure_reasons(fres: FatigueResult | None, sres: SelectionResult | None,
                                f"{num_mm(s.diameter)} mm, gerekli çap {fmt(s.required_diameter * MM)} mm")
     if sres is not None:
         reasons += [f"Yatak {b.label}: {'; '.join(b.reasons)}" for b in sres.bearings if b.status == STATUS_FAIL]
-        reasons += [f"{c.spec.name}: {'; '.join(c.reasons)}" for c in (*sres.keys, *sres.press_fits)
+        reasons += [f"{c.spec.name}: {'; '.join(c.reasons)}" for c in (*sres.keys, *sres.press_fits, *sres.splines)
                     if c.status == STATUS_FAIL]
         reasons += [f"{m.label}: monte edilemez" for m in sres.mounting if m.status == STATUS_FAIL]
         reasons += [f"{a.label} ile {b.label} çakışıyor" for a, b in sres.collisions]

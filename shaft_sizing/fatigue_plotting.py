@@ -12,9 +12,10 @@ import numpy as np  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
 
 from .elements import element_names  # noqa: E402
-from .fatigue import STATUS_FAIL, FatigueResult, smith_limit  # noqa: E402
+from .fatigue import STATUS_FAIL, FatigueResult, diameter_at, smith_limit  # noqa: E402
 from .models import ShaftInput  # noqa: E402
 from .plotting import tick_text  # noqa: E402
+from .spline import step_profiles  # noqa: E402
 
 MM = 1e3
 MPA = 1e-6
@@ -160,8 +161,8 @@ def plot_profile(inp: ShaftInput, fres: FatigueResult, path: str | Path, selecti
 def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None, overall: str | None = None):
     """Kademeli mil profili; elemanlar ve kritik kesitler işaretli.
 
-    selection (3. aşama sonucu) verilirse rulmanlar gerçek D×B, federler gerçek L×h, federli ve sıkı geçmeli
-    göbekler gerçek genişlikleriyle çizilir. overall: başlıktaki genel sonuç; verilmezse
+    selection (3. aşama sonucu) verilirse rulmanlar gerçek D×B, federler gerçek L×h, göbekler gerçek
+    genişlikleriyle çizilir. Kamalı kademe dış çapla çizilir, iç çapı ince çizgidir. overall: başlıktaki genel sonuç; verilmezse
     selection ya da fres sonucu yazılır.
     """
     fat = inp.fatigue
@@ -178,11 +179,14 @@ def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None, o
     below = []              # milin altındaki etiketler
     keys = {k.spec.element_index: k for k in selection.keys} if selection is not None else {}
     pressed = {p.spec.element_index: p for p in selection.press_fits} if selection is not None else {}
-    hubs = {i: c.spec.hub_width * MM for i, c in (*keys.items(), *pressed.items())}
+    splined = {s.spec.element_index: s for s in selection.splines} if selection is not None else {}
+    hubs = {i: c.spec.hub_width * MM for i, c in (*keys.items(), *pressed.items(), *splined.items())}
 
     def hub_text(index: int) -> str:
         if (p := pressed.get(index)) is not None:
             return f"\ngöbek {_tr(f'{hubs[index]:g}')}{f', {p.fit}' if p.fit is not None else ''}"
+        if (s := splined.get(index)) is not None:
+            return f"\ngöbek {_tr(f'{hubs[index]:g}')}, {s.profile.name}"
         k = keys.get(index)
         if k is None or k.length is None:
             return ""
@@ -210,6 +214,10 @@ def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None, o
         ax.add_patch(Rectangle((s.start * MM, -d / 2), (s.end - s.start) * MM, d,
                                facecolor=BLUE_LIGHT, edgecolor=BLUE, lw=1.5, zorder=2))
         ax.text((s.start + s.end) / 2 * MM, 0, f"Ø{d:g}", ha="center", va="center", fontsize=9, color=TEXT, zorder=4)
+    for s, profile in step_profiles(inp):          # kamaların dibi: iç çapta ince çizgi
+        if profile is not None:
+            for sign in (-1, 1):
+                ax.plot([s.start * MM, s.end * MM], [sign * profile.inner * MM / 2] * 2, color=BLUE, lw=0.7, zorder=3)
     ax.plot([x0 - 5, x1 + 5], [0, 0], color=TEXT_2, lw=0.8, ls=(0, (8, 3, 2, 3)), zorder=3)
 
     # Federler: milin üst yüzeyine t1 kadar gömülü, gerçek L×h
@@ -251,7 +259,8 @@ def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None, o
     for sec in fres.sections:
         x = sec.section.x * MM
         color = _status_color(sec.status)
-        line, = ax.plot([x, x], [-sec.diameter * MM / 2 - 2, top], color=color, lw=1, ls="--", zorder=5)
+        surface = diameter_at(fat.steps, sec.section.x)[0] * MM / 2      # kamalı kademede dış yüzey
+        line, = ax.plot([x, x], [-surface - 2, top], color=color, lw=1, ls="--", zorder=5)
         ax.plot([x], [sec.diameter * MM / 2], marker="o", ms=7, color=color, mec="white", mew=1.5, zorder=6)
         marks.append((line, ax.text(x, top + 2, f"{sec.section.name} · {sec.status}",
                                     rotation=90, ha="center", va="bottom", fontsize=8.5, color=color)))
@@ -266,7 +275,7 @@ def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None, o
     if overall is None:
         overall = selection.overall_status if selection is not None else fres.overall_status
     title = "Kademeli mil profili ve kritik kesitler" if selection is None else \
-        f"Kademeli mil profili, rulmanlar ve {'mil-göbek bağlantıları' if pressed else 'federler'}"
+        f"Kademeli mil profili, rulmanlar ve {'mil-göbek bağlantıları' if pressed or splined else 'federler'}"
     ax.set_title(f"{title}  ·  genel sonuç: {overall}", loc="left", fontsize=11, color=TEXT)
     if not inp.basic:
         _separate_downwards(fig, ax, below)

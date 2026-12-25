@@ -25,6 +25,7 @@ from shaft_sizing.elements import element_names, names_for_kinds
 from shaft_sizing.fatigue import STATUS_FAIL
 from shaft_sizing.fatigue_report import (
     SECTION_COLUMNS,
+    diameter_note,
     fmt_safety,
     governing_note,
     print_fatigue_report,
@@ -43,7 +44,13 @@ from shaft_sizing.report import (
     side_label,
     stage1_table,
 )
-from shaft_sizing.selection_report import PART_COLUMNS, failure_reasons, part_rows, print_selection_report
+from shaft_sizing.selection_report import (
+    PART_COLUMNS,
+    failure_reasons,
+    only_keys,
+    part_rows,
+    print_selection_report,
+)
 from shaft_sizing.stiffness import NOT_COMPUTED, tr_int
 from shaft_sizing.stiffness_report import (
     CRITICAL_COLUMNS,
@@ -241,10 +248,11 @@ def render_element(f: Form, slot: int, kind: str, name: str) -> None:
 
 
 def render_joint(f: Form, loc: str, name: str) -> None:
-    """Elemanın mile bağlantısı: yalnız seçilenin alanları görünür, öbürünün yazılanları saklanır."""
+    """Elemanın mile bağlantısı: yalnız seçilenin alanları görünür, öbürlerinin yazılanları saklanır."""
     f.select(st, f"{loc}_joint", f"{name} bağlantısı", list(fd.JOINT_CHOICES))
     joint = f.values[f"{loc}_joint"]
-    for kind, fields in ((fd.KEY_JOINT, fd.key_fields(loc)), (fd.PRESS_JOINT, fd.press_fields(loc))):
+    for kind, fields in ((fd.KEY_JOINT, fd.key_fields(loc)), (fd.PRESS_JOINT, fd.press_fields(loc)),
+                         (fd.SPLINE_JOINT, fd.spline_fields(loc))):
         if joint != kind:
             for field in fields:
                 f.keep_last(field)
@@ -276,6 +284,14 @@ def render_joint(f: Form, loc: str, name: str) -> None:
             f.number(a, f"{loc}_press_hub_poisson", "Göbek Poisson oranı ν")
             f.number(b, f"{loc}_press_hub_density_kg_m3", "Göbek yoğunluğu [kg/m³]")
             f.number(a, f"{loc}_press_hub_expansion_um_m_k", "Göbek ısıl genleşmesi [µm/(m·K)]")
+    elif joint == fd.SPLINE_JOINT:
+        a, b = st.columns(2)
+        f.text(a, f"{loc}_spline_name", "Ad")
+        f.number(b, f"{loc}_spline_hub_width_mm", "Göbek genişliği [mm]")
+        f.select(a, f"{loc}_spline_centering", "Merkezleme", list(fd.CENTERING_CHOICES))
+        f.number(b, f"{loc}_spline_p_allow_mpa", "p_em [MPa]")
+        st.caption("Kademe çapı kamaların dış çapıdır (D); program ISO 14 profilini buna göre seçer. Dayanım ve rijitlik "
+                   "iç çapla (d) hesaplanır. Dış çapa göre verilmiş bir βk'yi elle girerken (d/D)³ ile çarpın.")
 
 
 def render_loads(f: Form, names: tuple[str, str], kinds: tuple[str, str]) -> None:
@@ -335,8 +351,8 @@ def render_form() -> dict[str, Any]:
 
     with tabs[3]:
         st.caption("Her kesitte ya βk ya da αk ile ηk doldurulur. x mm cinsindendir.")
-        st.caption("βk yerine otomatik yazarsanız program DIN 743'e göre hesaplar. Çentik türü kademe, feder yuvası ya da "
-                   "sıkı geçme olmalı; kademenin yarıçapı Yuvarlatma ve rapor sekmesinden alınır.")
+        st.caption("βk yerine otomatik yazarsanız program DIN 743'e göre hesaplar. Çentik türü kademe, feder yuvası, sıkı "
+                   "geçme ya da kamalı mil olmalı; kademenin yarıçapı Yuvarlatma ve rapor sekmesinden alınır.")
         f.table(st, "sections", {"name": "Ad", "x_mm": "x", "notch": "Çentik türü", "beta_k": "βk", "alpha_k": "αk",
                                  "eta_k": "ηk"}, not on)
 
@@ -347,6 +363,7 @@ def render_form() -> dict[str, Any]:
         st.caption("Serbest yatak yalnız radyal kuvvet taşır. NU tipinde mil ısınıp uzadıkça rulmanın içinde kayar.")
         for loc, name in zip(fd.KEY_LOCATIONS, names):
             render_joint(f, loc, name)
+        f.keep("keep_listed")
 
     with tabs[5]:
         f.text(st, "author", "Hazırlayan")
@@ -558,8 +575,9 @@ def render_tabs(result: dict[str, Any], model) -> None:
             st.dataframe(pd.DataFrame(section_rows(a.fres), columns=list(SECTION_COLUMNS)), hide_index=True,
                          column_config={"βk": st.column_config.TextColumn(width=80),       # "1,57/1,22" sığsın
                                         "Durum": st.column_config.TextColumn(pinned=True)})
-            if (note := governing_note(a.fres)) is not None:
-                st.caption(note)
+            for note in (diameter_note(a.inp), governing_note(a.fres)):
+                if note is not None:
+                    st.caption(note)
             st.caption(f"Not: {torsion_note(a.inp.fatigue.torque_ratio)}")
 
     with charts:
@@ -573,7 +591,7 @@ def render_tabs(result: dict[str, Any], model) -> None:
             with st.expander("2. aşama: yorulma"):
                 st.code(report_text(print_fatigue_report, a.inp, a.fres, details_only=True), language=None)
         if a.sres is not None:
-            with st.expander(f"3. aşama: rulman, {'mil-göbek bağlantısı' if a.sres.press_fits else 'feder'}, montaj"):
+            with st.expander(f"3. aşama: rulman, {'feder' if only_keys(a.sres) else 'mil-göbek bağlantısı'}, montaj"):
                 st.code(report_text(print_selection_report, a.inp, a.sres, details_only=True), language=None)
         if (a.cad is not None and a.cad.fillets) or model is not None:
             with st.expander("4. aşama: mil geometrisi"):

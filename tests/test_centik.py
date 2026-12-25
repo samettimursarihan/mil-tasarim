@@ -206,8 +206,8 @@ def without_cad():
 @pytest.mark.parametrize("make, messages", [
     (lambda: changed_section(0, alpha_k=2, eta_k=0.8), ["'Kademe 1'", "ya beta_k ya da alpha_k ile eta_k"]),
     (lambda: changed_section(0, eta_k=0.8), ["ya beta_k ya da alpha_k ile eta_k"]),
-    (lambda: changed_section(1, notch="kama"), ["'Feder yuvası'", r"sections\[2\].notch", "kademe, feder yuvası ya da sıkı geçme"]),
-    (lambda: changed_section(1, notch=5), ["kademe, feder yuvası ya da sıkı geçme"]),
+    (lambda: changed_section(1, notch="kama"), ["'Feder yuvası'", r"sections\[2\].notch", "kademe, feder yuvası, sıkı geçme ya da kamalı mil"]),
+    (lambda: changed_section(1, notch=5), ["kademe, feder yuvası, sıkı geçme ya da kamalı mil"]),
     (lambda: changed_section(1, notch="kademe"), ["x = 100 mm'de kademe geçişi yok", "15, 120, 185, 215"]),
     (lambda: without_fillet(120), ["'Kademe 2'", "x = 120 mm", "'cad.fillets'", "“Yuvarlatma ve rapor” sekmesi"]),
     (without_cad, ["'Kademe 1'", "x = 15 mm", "'cad.fillets'", "“Yuvarlatma ve rapor” sekmesi"]),

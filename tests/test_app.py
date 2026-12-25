@@ -853,7 +853,7 @@ def test_press_fit_example(at, downloads):
 
 def test_only_the_chosen_joint_is_shown(quick, at):
     assert [value(at, f"{loc}_joint") for loc in ("gear", "coupling")] == ["Feder", "Feder"]
-    assert widget(at.selectbox, "gear_joint").options == ["Yok", "Feder", "Sıkı geçme"]
+    assert widget(at.selectbox, "gear_joint").options == ["Yok", "Feder", "Sıkı geçme", "Kamalı mil"]
     assert {"Dişli bağlantısı", "Kaplin bağlantısı"} <= set(labels(at)) and not PRESS_LABELS & set(labels(at))
     choose(at, "gear_joint", "Sıkı geçme")
     shown = labels(at)
@@ -944,3 +944,92 @@ def test_density_from_the_stiffness_block(quick, at):
     upload(at, data)
     assert value(at, "density_kg_m3") == "2700" and not at.error
     assert analysis(at).stiff.critical[0].speed == pytest.approx(35002.8, rel=REL)
+
+
+# ------------------------------------------------------------------ kamalı mil
+
+SPLINE_LABELS = {"Merkezleme", "p_em [MPa]"}
+
+
+def test_splined_example(quick, at, downloads):
+    at.selectbox(key="example").set_value("kamali_mil").run()
+    assert not at.error and not at.exception and verdict(at) == ["### GENEL SONUÇ: UYGUN"]
+    s, = analysis(at).sres.splines
+    assert (s.profile.name, s.force, s.pressure / 1e6) == ("8×36×42", pytest.approx(10062, rel=REL), pytest.approx(13.976, rel=REL))
+    parts = next(d.value for d in at.dataframe if "Parça" in d.value.columns)
+    assert parts.values.tolist()[-1] == ["Dişli", "Kamalı mil", "8×36×42", "p = 13,98 ≤ 40 MPa, l_ger = 13,98 mm", "iki uçtan",
+                                         "UYGUN"]
+    sections = next(d.value for d in at.dataframe if "S_yorulma" in d.value.columns)
+    assert sections.values.tolist()[1][1:3] == ["Dişli kamaları", "36"]
+    captions = [c.value for c in at.caption]
+    assert "Kamalı kademede d, kamaların iç çapıdır." in captions
+    assert any("feder yuvası, sıkı geçme ya da kamalı mil olmalı" in c for c in captions)
+    assert "3. aşama: rulman, mil-göbek bağlantısı, montaj" in {e.label for e in at.expander}
+    assert [value(at, f"gear_{f}") for f in ("joint", "spline_name", "spline_hub_width_mm", "spline_centering",
+                                             "spline_p_allow_mpa")] == ["Kamalı mil", "Dişli kamaları", "40", "İçten", "40"]
+    raw, before = downloads["kamali_mil.yaml"], snapshot(at)
+    assert yaml.safe_load(raw) == example("kamali_mil")
+    at.selectbox(key="example").set_value("ornek").run()
+    assert "Kamalı kademede d, kamaların iç çapıdır." not in [c.value for c in at.caption]
+    upload(at, raw, "kamali_mil.yaml")
+    assert snapshot(at) == before and not at.error
+
+
+def test_from_key_to_splines_and_back(quick, at, downloads):
+    """Üç bağlantı arasında geçişte yazılanlar durur; yalnız seçilenin alanları görünür ve dosyaya yazılır."""
+    at.selectbox(key="example").set_value("ara_mil").run()
+    type_in(at, "coupling_key_hub_width_mm", "49")
+    keyed = snapshot(at)
+    choose(at, "coupling_joint", "Kamalı mil")
+    assert_only_error(at, "2. dişli kamaları, göbek genişliği boş")
+    assert SPLINE_LABELS <= set(labels(at)) and not PRESS_LABELS & set(labels(at))
+    assert widget(at.selectbox, "coupling_spline_centering").options == ["İçten", "Yandan"]
+    assert (value(at, "coupling_spline_name"), value(at, "coupling_spline_centering")) == ("2. dişli kamaları", "İçten")
+    assert any(c.value.startswith("Kademe çapı kamaların dış çapıdır (D); program ISO 14 profilini buna göre seçer.")
+               and c.value.endswith("elle girerken (d/D)³ ile çarpın.") for c in at.caption)
+    type_in(at, "coupling_spline_hub_width_mm", "50")
+    type_in(at, "coupling_spline_p_allow_mpa", "40")
+    assert_only_error(at, "2. dişli kamaları", "Ø35 mm kamalı mil tablosunda (ISO 14) yok", "34, 36, 38")
+    edit_table(at, "steps", edited={3: {"diameter_mm": "36"}})
+    assert not at.error and not at.exception
+    s, = analysis(at).sres.splines
+    assert s.profile.name == "8×32×36" and s.pressure / 1e6 == pytest.approx(12.873, rel=REL)
+    assert any("2. dişli mile kamalarla bağlanıyor" in w.value for w in at.warning)       # kesitin çentiği hâlâ feder yuvası
+    inner = analysis(at).sres.splines[0].pressure
+    choose(at, "coupling_spline_centering", "Yandan")
+    assert analysis(at).sres.splines[0].pressure == pytest.approx(inner * 0.75 / 0.9, rel=1e-9)
+    raw, splined = downloads["ara_mil.yaml"], snapshot(at)
+    assert yaml.safe_load(raw)["splines"] == [{"name": "2. dişli kamaları", "location": 2, "hub_width_mm": 50,
+                                               "p_allow_mpa": 40, "centering": "side"}]
+    assert [k["location"] for k in yaml.safe_load(raw)["keys"]] == [1]
+    choose(at, "coupling_joint", "Sıkı geçme")
+    assert PRESS_LABELS <= set(labels(at)) and not SPLINE_LABELS & set(labels(at))
+    choose(at, "coupling_joint", "Feder")
+    assert value(at, "coupling_key_hub_width_mm") == "49" and "splines" not in yaml.safe_load(downloads["ara_mil.yaml"])
+    edit_table(at, "steps", edited={})
+    assert snapshot(at) == keyed
+    edit_table(at, "steps", edited={3: {"diameter_mm": "36"}})
+    choose(at, "coupling_joint", "Kamalı mil")
+    assert value(at, "coupling_spline_centering") == "Yandan" and snapshot(at) == splined
+    at.selectbox(key="example").set_value("ornek").run()
+    upload(at, raw)
+    assert snapshot(at) == splined and value(at, "coupling_joint") == "Kamalı mil"
+    assert value(at, "coupling_spline_centering") == "Yandan"
+
+
+def test_element_type_renames_the_splines(quick, at):
+    at.selectbox(key="example").set_value("kamali_mil").run()
+    choose(at, "element1", "Kasnak")
+    assert value(at, "gear_spline_name") == "Kasnak kamaları"
+    choose(at, "element1", "Dişli")
+    assert value(at, "gear_spline_name") == "Dişli kamaları" and not at.error
+
+
+def test_old_format_with_splines(quick, at, downloads):
+    """Eski biçimli kamalı tasarım arayüzde açılır ve aynı biçimde kaydedilir."""
+    from tests.test_yukler import design
+    data = design("rijitlik-kamalı")
+    upload(at, data, "eski.yaml")
+    assert not at.error and analysis(at).sres.splines[0].profile.name == "6×26×30"
+    assert value(at, "gear_spline_centering") == "Yandan"
+    assert yaml.safe_load(downloads["eski.yaml"]) == data

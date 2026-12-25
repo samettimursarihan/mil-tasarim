@@ -30,9 +30,9 @@ UNITS = {"mm": 1e-3, "m": 1.0, "µm": 1e-6, "MPa": 1e6, "GPa": 1e9, "N": 1.0, "k
 UNIT = re.compile(r"\s+(" + "|".join(re.escape(u) for u in sorted(UNITS, key=len, reverse=True)) + r")$")
 EXACT = {"0,56", "0,6", "0,5", "0,0005"}         # formüllerdeki ve girdideki sabitler, yuvarlanmış değil
 SUPERSCRIPT = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻", "0123456789-")
-TOKEN = re.compile(r"\s*(?:(?P<num>\d{1,3}(?:\.\d{3})+(?!\d)|\d+(?:,\d+)?(?:e[-+]?\d+)?)|(?P<name>max|min|tan|cos|π|√)"
+TOKEN = re.compile(r"\s*(?:(?P<num>\d{1,3}(?:\.\d{3})+(?!\d)|\d+(?:,\d+)?(?:e[-+]?\d+)?)|(?P<name>max|min|tan|cos|exp|π|√)"
                    r"|(?P<sup>⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|(?P<op>[-+−·/^()\[\]|;,°]))")
-NUMERIC = re.compile(r"(?:max|min|tan|cos|⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]|[-+−·/^()\[\]|;,°π√\s\d.]|(?<=\d)e(?=[-+]?\d))+")
+NUMERIC = re.compile(r"(?:max|min|tan|cos|exp|⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]|[-+−·/^()\[\]|;,°π√\s\d.]|(?<=\d)e(?=[-+]?\d))+")
 
 
 class Range(tuple):
@@ -159,7 +159,7 @@ class Expression:
             self.take(close)
             pick = max if text == "max" else min
             return Range(pick(v[0] for v in values), pick(v[1] for v in values))
-        if text in ("tan", "cos"):
+        if text in ("tan", "cos", "exp"):
             self.take("(")
             value = self.sum()
             self.take(")")
@@ -277,6 +277,7 @@ def report_lines(a):
     ("sınır = 0,0005·l = 0,0005·200 mm = 100,00 µm", True), ("sınır = 0,0005·200 mm = 10,00 µm", False),
     ("σ = 4·|(-465,15) + 465,15|/(2π·0,0300²) = 0,00 MPa", True), ("d = 0,02337 m = 23,37 mm", True),
     ("d = [3,0406e-08 · 419,70]^(1/3) = 0,02337 m", True),
+    ("β = exp(4,2·10⁻⁷·600,0²) = 1,163", True), ("β = exp(4,2·10⁻⁷·600,0²) = 1,173", False),
 ])
 def test_checker(line, valid):
     """Denetleyicinin kendisi: doğru satırı geçirir, yanlışı bulur."""

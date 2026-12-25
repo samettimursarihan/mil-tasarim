@@ -16,7 +16,7 @@ from .force_plotting import plot_forces
 from .models import ShaftInput, ShaftResult
 from .notch import KIND_STEP
 from .plotting import plot_diagrams
-from .report import bearing_order_note, key_axial_note, key_torsion_note
+from .report import bearing_order_note, key_axial_note, key_torsion_note, spline_axial_note, spline_torsion_note
 from .selection import SelectionResult, analyze_selection
 from .stiffness import StiffnessResult, analyze_stiffness, combine_overall, mark_not_computed
 from .stiffness_plotting import plot_deflection
@@ -43,7 +43,7 @@ class Analysis:
 
     @cached_property
     def sres(self) -> SelectionResult | None:
-        wanted = self.inp.bearing_design is not None or bool(self.inp.keys) or bool(self.inp.press_fits)
+        wanted = self.inp.bearing_design is not None or bool(self.inp.keys or self.inp.press_fits or self.inp.splines)
         return analyze_selection(self.inp, self.res, self.fres) if self.fres is not None and wanted else None
 
     @cached_property
@@ -76,6 +76,7 @@ class Analysis:
         notices = collect_notices(self.fres, self.sres, self.cad, model.warnings if model is not None else (),
                                   self.stiff.notices if self.stiff is not None else ())
         notes = (bearing_order_note(self.inp), key_torsion_note(self.inp), key_axial_note(self.inp),
+                 spline_torsion_note(self.inp), spline_axial_note(self.inp),
                  *((self.sres.shoulder_note, *(p.heat_note for p in self.sres.press_fits))
                    if self.sres is not None else ()))
         return [Notice(KIND_NOTE, n) for n in notes if n is not None] + notices

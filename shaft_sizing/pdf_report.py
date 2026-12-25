@@ -46,15 +46,17 @@ from .fatigue import STATUS_FAIL, FatigueResult
 from .fatigue_report import (
     SECTION_COLUMNS,
     VARIABLE_TORSION_NOTE,
+    diameter_note,
     governing_note,
     print_fatigue_report,
     section_rows,
+    step_diameter_text,
     torsion_name,
     torsion_note,
 )
 from .fatigue_tables import SURFACE_NAMES
 from .models import PressFitInput, ShaftInput, ShaftResult
-from .notch import KIND_STEP
+from .notch import KIND_SPLINE, KIND_STEP
 from .report import (
     FORCE_COLUMNS,
     describe_element,
@@ -67,6 +69,7 @@ from .report import (
     stage1_table,
 )
 from .selection import SelectionResult
+from .spline import CENTERING_NAMES, step_profiles
 from .selection_report import PART_COLUMNS, failure_reasons, fmt_int, part_rows, print_selection_report
 from .stiffness import NOT_COMPUTED, StiffnessResult, tr_g
 from .stiffness_report import (
@@ -106,6 +109,7 @@ ROLLER_SOURCE = ("Silindirik makaralı rulmanlar: SKF kataloğu (paketteki katal
                  "ve 3 serilerinin kaldırdığı eğim); ömür üssü ve s0 sınırı: V. Temiz, Rulmanlı Yataklar.")
 PRESS_SOURCE = ("Sıkı geçme: V. Temiz, Mil-Göbek Bağlantıları; tolerans ve sapmalar ISO 286; ısıtma sıcaklığının sınırları "
                 "DIN 7190.")
+SPLINE_SOURCE = "Kamalı mil: profiller ISO 14; yan yüzey basıncı V. Temiz, Mil-Göbek Bağlantıları."
 CONSTANT_LOAD = "Dış yükler zamanla değişmez; dönen milde eğilme gerilmesi tam değişken olur."
 VARIABLE_LOAD = ("Kuvvet ve momentler iletilen en büyük torkla hesaplanır; dönen milde eğilme gerilmesi tam "
                  "değişken olur.")
@@ -144,6 +148,10 @@ PRESS_ASSUMPTIONS = (
     "Radyal kuvvetin ve devrilme momentinin sıkı geçmedeki yüzey basıncına etkisi hesaba katılmaz.",
     "Sıkı geçmede mil ve göbek aynı sıcaklıktadır; farklı malzemelerde sıcaklığın sıkılığa etkisi hesaplanmaz.",
 )
+SPLINE_ASSUMPTIONS = (
+    "Kamalar, kamalı kademe boyunca açılır. Dayanım ve rijitlik kamaların iç çapıyla hesaplanır.",
+    "Kamalı milde otomatik βk yalnız kama diplerini kapsar; göbeğin kenar etkisi ve kama çıkışı hesaba katılmaz.",
+)
 ROLLER_ASSUMPTION = ("NU tipi rulman eksenel kuvvet taşımaz; mil uzayınca içinde kayar. Bu yüzden iki bileziği de eksenel "
                      "yönde tutulmalıdır.")
 SHOULDER_ASSUMPTION = ("Omuz kontrolü yalnız kademe çaplarına bakar; omuz yüksekliği, segman ve somun "
@@ -153,6 +161,7 @@ STAGE4_ASSUMPTIONS = (
     "Yuvarlatma uyarısı, yuvarlatma bölgesiyle (omuzdan küçük çap tarafına r kadar) kesişen rulman ve "
     "göbekler için verilir. Omuza tam değmeyen elemanda da r'den büyük pah istenir; bu güvenli taraftadır.",
 )
+SPLINE_MODEL_ASSUMPTION = "Kama dibi yuvarlatması ve kama çıkışı STEP modelinde yoktur."
 SHEAR_MODEL = ("Rijitlik hesabı Timoshenko kiriş modelidir; kayma şekil değişimi ve kesitlerin dönme eylemsizliği "
                "hesaba katılır. Eğim, kesitin dönmesidir.")
 SIMPLE_MODEL = ("Rijitlik hesabı basit kiriş (Euler-Bernoulli) modelidir; kayma şekil değişimi ve kesitlerin dönme "
@@ -216,14 +225,14 @@ def _has_roller(d: ReportData) -> bool:
 
 def _stage3_assumptions(d: ReportData) -> list[str]:
     items = _bearing_assumptions(d) + ([ROLLER_ASSUMPTION] if _has_roller(d) else [])
-    if not d.inp.press_fits:
-        return items
     *_, key, mounting = STAGE3_ASSUMPTIONS
-    items.remove(mounting)
-    if not d.inp.keys:
+    if (d.inp.press_fits or d.inp.splines) and not d.inp.keys:
         items.remove(key)
-    return [*items, "Montaj kontrolü yalnızca kademe çaplarına bakar; sıkı geçme dışındaki geçme toleransları incelenmez.",
-            *PRESS_ASSUMPTIONS]
+    if d.inp.press_fits:
+        items.remove(mounting)
+        items += ["Montaj kontrolü yalnızca kademe çaplarına bakar; sıkı geçme dışındaki geçme toleransları incelenmez.",
+                  *PRESS_ASSUMPTIONS]
+    return [*items, *(SPLINE_ASSUMPTIONS if d.inp.splines else ())]
 
 
 def _bearing_assumptions(d: ReportData) -> list[str]:
@@ -461,7 +470,8 @@ def _inputs(d: ReportData) -> list:
     if fat is not None:
         flow += _headed_table([Paragraph("Kademeler", H2)], _table(
             ["Başlangıç [mm]", "Bitiş [mm]", "Çap [mm]"],
-            [[num_mm(s.start), num_mm(s.end), num_mm(s.diameter)] for s in fat.steps], [1, 1, 1]))
+            [[num_mm(s.start), num_mm(s.end), step_diameter_text(s.diameter, p)] for s, p in step_profiles(inp)],
+            [1, 1, 1]))
         flow += _headed_table([Paragraph("Kritik kesitler", H2)], _table(
             ["Kesit", "x [mm]", "Çentik", "βk", "αk", "ηk"],
             [[s.name, num_mm(s.x), s.notch, "otomatik" if s.auto else fmt(s.beta_k),
@@ -478,6 +488,11 @@ def _inputs(d: ReportData) -> list:
             ["Büyüklük", *(p.name for p in inp.press_fits)],
             [[name, *(value(p) for p in inp.press_fits)] for name, value in _press_rows(inp)],
             [1.6] + [1.4] * len(inp.press_fits)))
+    if inp.splines:
+        flow += _headed_table([Paragraph("Kamalı miller", H2)], _table(
+            ["Kamalı mil", "Yer", "Göbek [mm]", "Merkezleme", "p_em [MPa]"],
+            [[s.name, element_names(inp)[s.element_index], num_mm(s.hub_width), CENTERING_NAMES[s.centering],
+              num(s.p_allow * MPA)] for s in inp.splines], [3, 1.5, 1.5, 1.7, 1.7]))
     if inp.cad is not None and inp.cad.fillets:
         flow += _headed_table([Paragraph("Yuvarlatmalar", H2)], _table(
             ["x [mm]", "r [mm]"], [[num_mm(f.x), num_mm(f.radius)] for f in inp.cad.fillets], [1, 1]))
@@ -612,7 +627,7 @@ def _summary(d: ReportData) -> list:
         flow += [*_headed_table([Paragraph("Kritik kesitler (gerilmeler MPa, çaplar mm)", H2)], _table(
             list(SECTION_COLUMNS),
             rows, list(SECTION_WIDTHS_AUTO if auto else SECTION_WIDTHS), markup=(11,))),
-            *([Paragraph(escape(note), BODY)] if (note := governing_note(d.fres)) is not None else []),
+            *(Paragraph(escape(note), BODY) for note in (diameter_note(d.inp), governing_note(d.fres)) if note is not None),
             Paragraph(f"b1 = {fmt(d.fres.b1.value, 3)}; ön çap = {fmt(d.fres.pre_diameter * MM)} mm", SMALL),
             Paragraph(f"<b>Not:</b> {escape(torsion_note(d.inp.fatigue.torque_ratio))}", BODY)]
     if d.stiff is not None:
@@ -677,7 +692,7 @@ def _assumptions_and_sources(d: ReportData) -> list:
     if d.sres is not None:
         items += _stage3_assumptions(d)
     if d.cad is not None or d.model is not None:
-        items += STAGE4_ASSUMPTIONS
+        items += STAGE4_ASSUMPTIONS + ((SPLINE_MODEL_ASSUMPTION,) if d.inp.splines else ())
     if d.stiff is not None:
         items += (SHEAR_MODEL if d.inp.stiffness.shear_deformation else SIMPLE_MODEL, *_stage5_assumptions(d))
     cad = d.inp.cad
@@ -692,13 +707,17 @@ def _assumptions_and_sources(d: ReportData) -> list:
     else:
         sources = DEFAULT_SOURCES
     if any(automatic):
-        sources = (*sources, AUTO_SOURCE)
+        splined = any(s.auto and s.notch == KIND_SPLINE for s in d.inp.fatigue.sections)
+        sources = (*sources, AUTO_SOURCE.replace("feder yuvası ve sıkı geçme", "feder yuvası, sıkı geçme ve kamalı mil")
+                   if splined else AUTO_SOURCE)
     if d.sres is not None and any(b.has_axial for b in d.sres.bearings):
         sources = (*sources, AXIAL_SOURCE)
     if _has_roller(d):
         sources = (*sources, ROLLER_SOURCE)
     if d.inp.press_fits:
         sources = (*sources, PRESS_SOURCE)
+    if d.inp.splines:
+        sources = (*sources, SPLINE_SOURCE)
     flow += [*_section("G. Kaynaklar"), *_bullets(sources)]
     return flow
 

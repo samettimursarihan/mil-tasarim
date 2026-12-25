@@ -36,6 +36,7 @@ REL = 1e-3
 INF = math.inf
 OLD_EXAMPLES = ("kademeli", "ornek", "tasarim", "tasarim_cad", "tasarim_rijitlik")
 NEW_EXAMPLES = ("ara_mil", "kasnak_disli")
+SPLINE_DESIGNS = ("kamali_mil", "rijitlik-kamalı", "ara_mil-kamalı", "iki-kamalı", "bölünmüş")
 
 
 def close(value, rel=REL, zero=1e-9):
@@ -51,7 +52,7 @@ def to_elements(data):
     if "stiffness" in data:
         stiffness = data["stiffness"]
         stiffness["masses_kg"] = [stiffness.pop("gear_mass_kg"), stiffness.pop("coupling_mass_kg")]
-    for key in (*data.get("keys", ()), *data.get("press_fits", ())):
+    for key in (*data.get("keys", ()), *data.get("press_fits", ()), *data.get("splines", ())):
         key["location"] = {"gear": 1, "coupling": 2}[key["location"]]
     return data
 
@@ -78,8 +79,41 @@ def _press_design(name):
     return data
 
 
+def _spline_design(name):
+    """'rijitlik-kamalı': dişlisi kamalı rijitlik-oto (eski biçim); 'ara_mil-kamalı': 2. dişlisi kamalı ara_mil;
+    'iki-kamalı': kaplini de kamalı kamali_mil; 'bölünmüş': kamalı kademesi x = 60'ta ikiye bölünmüş kamali_mil."""
+    if name == "rijitlik-kamalı":
+        data = design("rijitlik-oto")
+        data["fatigue"]["sections"][1] |= {"name": "Dişli kamaları", "notch": "kamalı mil"}
+        data["keys"] = data["keys"][1:]
+        data["splines"] = [{"name": "Dişli kamaları", "location": "gear", "hub_width_mm": 40, "centering": "side",
+                            "p_allow_mpa": 30}]
+        return data
+    if name == "ara_mil-kamalı":
+        data = design("ara_mil")
+        data["fatigue"]["steps"][3]["diameter_mm"] = 36
+        data["fatigue"]["sections"][4] |= {"name": "2. dişli kamaları", "notch": "kamalı mil", "beta_k": "auto"}
+        data["keys"] = data["keys"][:1]
+        data["splines"] = [{"name": "2. dişli kamaları", "location": 2, "hub_width_mm": 50, "p_allow_mpa": 40}]
+        return data
+    data = design("kamali_mil")
+    fat = data["fatigue"]
+    if name == "iki-kamalı":
+        del data["keys"]
+        data["splines"].append({"name": "Kaplin kamaları", "location": 2, "hub_width_mm": 70, "centering": "side",
+                                "p_allow_mpa": 40})
+        fat["sections"][4] |= {"name": "Kaplin kamaları", "notch": "kamalı mil"}
+    else:
+        fat["steps"][1:2] = [{"start_mm": 15, "end_mm": 60, "diameter_mm": 42},
+                             {"start_mm": 60, "end_mm": 140, "diameter_mm": 42}]
+        fat["sections"].insert(1, {"name": "Kama çıkışı", "x_mm": 60, "notch": "kamalı mil", "beta_k": "auto"})
+    return data
+
+
 def design(name):
     """Örnek dosyalar; 'helis': tasarim_rijitlik'in dişlisi 20° sağ helis; 'zor': eğik açılar ve ek kuvvetler."""
+    if name in SPLINE_DESIGNS[1:]:
+        return _spline_design(name)
     if name in ("rijitlik-oto", "rijitlik-sıkı", "ara_mil-sıkı"):
         return _press_design(name)
     file = {"helis": "tasarim_rijitlik", "zor": "ara_mil"}.get(name, name)
@@ -582,6 +616,11 @@ def press_values(p):
                                                 c.temperature, c.press_force))]
 
 
+def spline_values(s):
+    """Kamalı milin denenen bütün profilleri."""
+    return [v for c in s.tried for v in (c.force, c.pressure, c.required_length)]
+
+
 def other_values(a):
     r = a.stiff
     values = {"statik": [a.res.torque, a.res.max_moment, a.res.min_diameter, *(c.max_moment for c in a.res.cases),
@@ -591,6 +630,8 @@ def other_values(a):
               "feder": [v for k in a.sres.keys for v in (k.length, k.p_shaft, k.p_hub, k.tau)]}
     for p in a.sres.press_fits:
         values[f"sıkı geçme, {p.spec.name}"] = press_values(p)
+    for s in a.sres.splines:
+        values[f"kamalı mil, {s.spec.name}"] = spline_values(s)
     for s in a.fres.sections:
         g = s.governing.stress
         values[s.section.name] = [s.governing.moment, g.sigma_mean, g.sigma_amplitude, g.safety_fatigue,
@@ -606,15 +647,21 @@ def shoulder_values(a, turn=1):
         close(turn * s.boundary), None if s.gap is None else close(s.gap)) for s in a.sres.supports}
 
 
+def mounting_values(a, turn=1):
+    """Parçaların takılabildiği uçlar; turn = −1: uçtan uca çevrilmiş mildeki karşılıkları."""
+    names = {"Yatak A": "Yatak B", "Yatak B": "Yatak A"} if turn < 0 else {}
+    return {names.get(m.label, m.label): (m.from_left, m.from_right)[::turn] for m in a.sres.mounting}
+
+
 @pytest.mark.parametrize("free", ["ball", "roller"])
 @pytest.mark.parametrize("ratio", [1, 0, -1, -0.4])
-@pytest.mark.parametrize("name", [*NEW_EXAMPLES, "zor", "siki_gecme"])
+@pytest.mark.parametrize("name", [*NEW_EXAMPLES, "zor", "siki_gecme", "kamali_mil", "ara_mil-kamalı"])
 def test_mirror_and_end_to_end_turn(name, ratio, free):
     data = with_ratio(design(name), ratio)
     data["bearings_design"]["free_bearing"] = free
     base = run(name, ratio) if free == "ball" else analyze(data)
     assert {b.kind for b in base.sres.bearings} == {"ball", free}
-    assert bool(base.sres.supports) == (name != "kasnak_disli")
+    assert bool(base.sres.supports) == (name not in ("kasnak_disli", "kamali_mil"))      # ikisinde eksenel kuvvet yok
     for transform, swap in ((mirrored, False), (turned, True)):
         a = analyze(transform(data))
         expected = bearing_values(base)[::-1] if swap else bearing_values(base)
@@ -626,6 +673,7 @@ def test_mirror_and_end_to_end_turn(name, ratio, free):
             assert got[key] == close(want[key], 1e-7), (transform.__name__, key)
         assert a.overall == base.overall
         assert shoulder_values(a, -1 if swap else 1) == shoulder_values(base)
+        assert mounting_values(a, -1 if swap else 1) == mounting_values(base)
         assert [b.selected.name for b in a.sres.bearings][:: -1 if swap else 1] \
             == [b.selected.name for b in base.sres.bearings]
 
@@ -688,6 +736,7 @@ def numbers(a):
         values += [v for b in a.sres.bearings for v in (b.c_required, b.life_hours, b.s0)]
         values += [v for k in a.sres.keys for v in (k.length, k.p_shaft, k.p_hub, k.tau)]
         values += [v for p in a.sres.press_fits for v in press_values(p)]
+        values += [v for s in a.sres.splines for v in spline_values(s)]
     if a.stiff is not None:
         r = a.stiff
         values += [r.y_gear, r.y_coupling, r.y_max.value, r.y_max.x, r.slope_a, r.slope_b, r.slope_max.value,
@@ -695,7 +744,7 @@ def numbers(a):
     return values
 
 
-@pytest.mark.parametrize("name", [*OLD_EXAMPLES, "rijitlik-sıkı"])
+@pytest.mark.parametrize("name", [*OLD_EXAMPLES, "rijitlik-sıkı", "rijitlik-kamalı"])
 def test_old_and_new_format_give_the_same_numbers(name):
     data = design(name)
     old, new = analyze(data), analyze(to_elements(data))
@@ -703,7 +752,7 @@ def test_old_and_new_format_give_the_same_numbers(name):
     assert old.inp.elements == new.inp.elements and old.inp.basic and new.inp.basic
 
 
-@pytest.mark.parametrize("name", ["ara_mil", "helis", "siki_gecme"])
+@pytest.mark.parametrize("name", ["ara_mil", "helis", "siki_gecme", "kamali_mil"])
 def test_swapped_bearings_keep_the_locating_position(name):
     data = design(name)
     right = data["bearings"]["b_mm"]

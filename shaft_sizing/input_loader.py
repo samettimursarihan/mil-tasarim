@@ -32,10 +32,12 @@ from .models import (
     PulleyInput,
     ShaftInput,
     ShaftStep,
+    SplineInput,
     StiffnessInput,
 )
-from .notch import KIND_STEP, NOTCH_KINDS, normalize_notch
+from .notch import KIND_SPLINE, KIND_STEP, NOTCH_KINDS, normalize_notch
 from .press_fit import FITS
+from .spline import LOAD_SHARES
 from .stiffness import poisson_ratio, tr_g
 
 POSITION_TOL_MM = 1e-9
@@ -65,7 +67,7 @@ BEARING_KINDS = ("ball", "roller")
 MAX_HELIX_DEG = 45.0
 AUTO = "auto"                     # beta_k: βk'yi, fit: geçmeyi program seçer
 
-OPTIONAL_TOP_LEVEL = {"fatigue", "bearings_design", "keys", "press_fits", "cad", "stiffness", "rotation",
+OPTIONAL_TOP_LEVEL = {"fatigue", "bearings_design", "keys", "press_fits", "splines", "cad", "stiffness", "rotation",
                       "power_input", "extra_loads"}
 DEFAULT_CATALOG = Path(__file__).resolve().parent / "data" / "bearing_catalog.yaml"
 
@@ -299,6 +301,14 @@ def parse_input(data: Any, base_dir: str | Path | None = None) -> ShaftInput:
             raise InputError("Sıkı geçme ('press_fits') için 'fatigue.steps' (kademeler) gerekli. "
                              "'fatigue' bloğunu ekleyin.")
         press_fits = _parse_press_fits(data["press_fits"], listed, elements, keys)
+    splines: tuple[SplineInput, ...] = ()
+    if data.get("splines") is not None:
+        if fatigue is None:
+            raise InputError("Kamalı mil ('splines') için 'fatigue.steps' (kademeler) gerekli. "
+                             "'fatigue' bloğunu ekleyin.")
+        splines = _parse_splines(data["splines"], listed, elements, keys, press_fits)
+    if fatigue is not None:
+        _check_spline_sections(fatigue, tuple(elements[s.element_index].x for s in splines))
     cad = _parse_cad(data["cad"], fatigue) if data.get("cad") is not None else None
     if fatigue is not None:
         fatigue = _with_fillet_radii(fatigue, cad)
@@ -324,6 +334,7 @@ def parse_input(data: Any, base_dir: str | Path | None = None) -> ShaftInput:
         bearing_design=bearing_design,
         keys=keys,
         press_fits=press_fits,
+        splines=splines,
         cad=cad,
         stiffness=stiffness,
         bearings_swapped=swapped,
@@ -647,6 +658,43 @@ def _parse_press_fits(data: Any, listed: bool, elements: tuple[ElementInput, Ele
                              f"{what} ({num_mm(limit(element))} mm) küçük olmalı.")
         result.append(spec)
     return tuple(result)
+
+
+def _parse_splines(data: Any, listed: bool, elements: tuple[ElementInput, ElementInput], keys: tuple[KeyInput, ...],
+                   press_fits: tuple[PressFitInput, ...]) -> tuple[SplineInput, ...]:
+    if not isinstance(data, list) or not data:
+        raise InputError("'splines' en az bir kamalı mil içeren bir liste olmalı.")
+    names = names_for_kinds(tuple(e.kind for e in elements))
+    result: list[SplineInput] = []
+    for i, item in enumerate(data, start=1):
+        path = f"splines[{i}]"
+        _check_item(item, {"name", "location", "hub_width_mm", "p_allow_mpa"}, {"centering"}, path)
+        name = str(item["name"])
+        loc = _location(item, path, f"'{name}' kamalı milinin", listed)
+        root = {"splines": {str(i): item}}
+        hub = _positive(root, f"splines.{i}.hub_width_mm", "Göbek genişliği")
+        p_allow = _positive(root, f"splines.{i}.p_allow_mpa", "İzin verilen yan yüzey basıncı p_em")
+        centering = _choice(item.get("centering", "inner"), f"{path}.centering", "Merkezleme", tuple(LOAD_SHARES))
+        spec = SplineInput(name=name, location=loc, hub_width=hub * 1e-3, p_allow=p_allow * 1e6, centering=centering)
+        if any(s.element_index == spec.element_index for s in result):
+            raise InputError(f"Aynı yere ({loc}) birden fazla kamalı mil tanımlanmış.")
+        for others, what in ((keys, "feder ('keys')"), (press_fits, "sıkı geçme ('press_fits')")):
+            if any(o.element_index == spec.element_index for o in others):
+                raise InputError(f"{names[spec.element_index]} için hem {what} hem kamalı mil ('splines') tanımlanmış; "
+                                 "bir elemanda yalnız biri olabilir.")
+        result.append(spec)
+    return tuple(result)
+
+
+def _check_spline_sections(fatigue: FatigueInput, places: tuple[float, ...]) -> None:
+    """βk'si otomatik 'kamalı mil' kesitleri kamalı bir kademede olmalı. places: kamalı elemanların konumları."""
+    splined = [s for s in fatigue.steps if any(s.start - POSITION_TOL <= x <= s.end + POSITION_TOL for x in places)]
+    for s in fatigue.sections:
+        if s.auto and s.notch == KIND_SPLINE and \
+                not any(step.start - POSITION_TOL <= s.x <= step.end + POSITION_TOL for step in splined):
+            listed = ", ".join(f"{num_mm(step.start)}–{num_mm(step.end)} mm" for step in splined) or "yok"
+            raise InputError(f"'{s.name}' kesitinin çentiği kamalı mil ama x = {num_mm(s.x)} mm kamalı bir kademede değil. "
+                             f"Kamalı kademeler: {listed}.")
 
 
 def _check_item(item: Any, required: set[str], optional: set[str], path: str) -> None:

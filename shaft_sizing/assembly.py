@@ -62,16 +62,17 @@ def require_hub_in_step(step: ShaftStep, x: float, width: float, label: str, rul
                           f"mm, Ø{num_mm(step.diameter)}) sığmıyor; {rule}.")
 
 
-def mounting_sides(steps: tuple[ShaftStep, ...], seat_index: int) -> tuple[bool, bool]:
+def mounting_sides(steps: tuple[ShaftStep, ...], seat_index: int, bore: float | None = None) -> tuple[bool, bool]:
     """(soldan takılabilir, sağdan takılabilir).
 
-    Oturma kademesinden mil ucuna kadar o taraftaki hiçbir kademe çapı oturma çapından
-    büyük olmamalı.
+    Oturma kademesinden mil ucuna kadar o taraftaki hiçbir kademe çapı, elemanın deliğinden büyük olmamalı.
+    bore: deliğin çapı; verilmezse oturma kademesinin çapı.
     """
     ordered = sorted_steps(steps)
-    d_seat = ordered[seat_index].diameter
-    left = all(s.diameter <= d_seat + GEOM_TOL for s in ordered[:seat_index])
-    right = all(s.diameter <= d_seat + GEOM_TOL for s in ordered[seat_index + 1:])
+    if bore is None:
+        bore = ordered[seat_index].diameter
+    left = all(s.diameter <= bore + GEOM_TOL for s in ordered[:seat_index])
+    right = all(s.diameter <= bore + GEOM_TOL for s in ordered[seat_index + 1:])
     return left, right
 
 

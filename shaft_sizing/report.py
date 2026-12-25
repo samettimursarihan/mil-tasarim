@@ -46,11 +46,29 @@ def key_torsion_note(inp: ShaftInput) -> str | None:
     return "Burulma değişken: federin emniyet değerlerini (p_mil, p_göbek, τ) değişken yüke göre girin."
 
 
+def _on_helical_gear(inp: ShaftInput, connections: tuple) -> bool:
+    return any(e.kind == "gear" and e.helix_angle > 0 for e in (inp.elements[c.element_index] for c in connections))
+
+
 def key_axial_note(inp: ShaftInput) -> str | None:
     """Helis dişlide feder varsa bilgi notu, yoksa None."""
-    if not any(e.kind == "gear" and e.helix_angle > 0 for e in (inp.elements[k.element_index] for k in inp.keys)):
+    if not _on_helical_gear(inp, inp.keys):
         return None
     return "Feder eksenel kuvvet taşımaz; eksenel kuvvet omuz, burç ya da segmanla karşılanmalı."
+
+
+def spline_torsion_note(inp: ShaftInput) -> str | None:
+    """Burulma değişkense ve kamalı mil varsa bilgi notu, yoksa None."""
+    if inp.torque_ratio == 1 or not inp.splines:
+        return None
+    return "Burulma değişken: kamalı milde izin verilen basıncı (p_em) değişken yüke göre girin."
+
+
+def spline_axial_note(inp: ShaftInput) -> str | None:
+    """Helis dişlide kamalı mil varsa bilgi notu, yoksa None."""
+    if not _on_helical_gear(inp, inp.splines):
+        return None
+    return "Kamalı mil eksenel kuvvet taşımaz; eksenel kuvvet omuz, burç ya da segmanla karşılanmalı."
 
 
 def ratio_name(ratio: float) -> str:

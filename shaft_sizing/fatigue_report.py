@@ -21,14 +21,25 @@ from .fatigue import (
 )
 from .fatigue_tables import SURFACE_NAMES
 from .models import ShaftInput
-from .notch import KEYWAY_COEFFICIENTS, KIND_KEYWAY, PHI_LIMIT, PRESS_COEFFICIENTS, NotchFactors, StepNotch
+from .notch import (
+    KEYWAY_COEFFICIENTS,
+    KIND_KEYWAY,
+    KIND_SPLINE,
+    PHI_LIMIT,
+    PRESS_COEFFICIENTS,
+    SPLINE_COEFFICIENTS,
+    NotchFactors,
+    StepNotch,
+)
 from .report import case_note, fmt, fmt_signed, num, ratio_name, side_label
+from .spline import step_profiles
 
 MPA = 1e-6
 MM = 1e3
 SQRT3 = math.sqrt(3.0)
 CONSTANT_TORSION_NOTE = ("Burulma sabit kabul edildi. Mil sık ters dönüyor ya da dur-kalk çalışıyorsa burulma türünü "
                          "değiştirin; gerçek emniyet hesaplanandan düşük olur.")
+SPLINE_DIAMETER_NOTE = "Kamalı kademede d, kamaların iç çapıdır."
 AUTO_NOTE = "βk'si otomatik kesitlerde gerekli çap aranırken βk'ler mevcut ölçülerdeki değerinde kalır."
 VARIABLE_TORSION_NOTE = ("Eğilme ve burulma genliklerinin aynı anda etkidiği, çevrim sayısının sınırsız olduğu "
                          "varsayılır.")
@@ -103,7 +114,18 @@ def _print_step_factors(out, s: StepNotch, re_mpa: float, axial: bool) -> None:
     _ratio_line(out, "βk_b", "αk_b", s.alpha_torsion, "n_b", s.support_torsion)
 
 
+def _print_spline_factors(out, f: NotchFactors, rm_mpa: float, axial: bool) -> None:
+    power, share = SPLINE_COEFFICIENTS
+    factor, rm = f"{num(round(power * 1e7, 9))}·10⁻⁷", fmt(rm_mpa, 1)
+    out(f"    βk_b = exp({factor}·Rm²) = exp({factor}·{rm}²) = {fmt(f.torsion, 3)}")
+    out(f"    {'βk_e = βk_ç' if axial else 'βk_e'} = 1 + {num(share)}·(βk_b − 1) = 1 + {num(share)}·({fmt(f.torsion, 3)} − 1) = "
+        f"{fmt(f.bending, 3)}")
+
+
 def _print_strength_factors(out, f: NotchFactors, rm_mpa: float, axial: bool) -> None:
+    if f.kind == KIND_SPLINE:
+        _print_spline_factors(out, f, rm_mpa, axial)
+        return
     factor, exponent, share, extra = KEYWAY_COEFFICIENTS if f.kind == KIND_KEYWAY else PRESS_COEFFICIENTS
     bending = factor * (rm_mpa / 1000.0) ** exponent
     torsion = share * bending + extra
@@ -239,6 +261,23 @@ def governing_note(fres: FatigueResult) -> str | None:
     return f"Belirleyici yük durumu tam tork olmayan kesitler: {', '.join(found)}." if found else None
 
 
+def step_diameter_text(diameter: float, profile) -> str:
+    """Kademenin çapı [mm]; kamalı kademede profiliyle: '42 (8×36×42)'."""
+    return num_mm(diameter) if profile is None else f"{num_mm(diameter)} ({profile.name})"
+
+
+def diameter_note(inp: ShaftInput) -> str | None:
+    """Kritik kesit tablolarının altındaki not; kamalı kademe yoksa None."""
+    return SPLINE_DIAMETER_NOTE if inp.splines else None
+
+
+def _diameter_source(sec: SectionResult) -> str:
+    """Kesitteki çapın nereden geldiği: ' (kademe geçişi: küçük çap)', ' (kamalı kademe: iç çap)'."""
+    notes = (["kademe geçişi: küçük çap"] if sec.on_step_boundary else []) + \
+        (["kamalı kademe: iç çap"] if sec.profile is not None else [])
+    return f" ({'; '.join(notes)})" if notes else ""
+
+
 def print_fatigue_report(inp: ShaftInput, fres: FatigueResult, out: Callable[[str], None] = print,
                          final: bool = True, details_only: bool = False) -> None:
     """details_only=True: özet tablo, uyarılar ve sonuç yazılmaz (PDF bunları ayrıca gösterir).
@@ -256,7 +295,8 @@ def print_fatigue_report(inp: ShaftInput, fres: FatigueResult, out: Callable[[st
         f"τ_em = {fmt(m.shear_allowable * MPA, 1)} MPa")
     out(f"Yüzey: {SURFACE_NAMES[fat.surface]}, hedef S = {fmt(inp.safety_factor)}")
     out(f"Burulma: {torsion_name(fat.torque_ratio, 'özel oran')}; R = Tmin/Tmax = {num(fat.torque_ratio)}")
-    out("Kademeler: " + "; ".join(f"{num_mm(s.start)}…{num_mm(s.end)} mm Ø{num_mm(s.diameter)}" for s in fat.steps))
+    out("Kademeler: " + "; ".join(f"{num_mm(s.start)}…{num_mm(s.end)} mm Ø{step_diameter_text(s.diameter, p)}"
+                                  for s, p in step_profiles(inp)))
 
     _heading(out, "1. Ön çap (yalnız burulma)")
     torque = torque_from_power(inp.power, inp.omega)
@@ -279,8 +319,7 @@ def print_fatigue_report(inp: ShaftInput, fres: FatigueResult, out: Callable[[st
         s = sec.section
         out("")
         out(f"■ {s.name} – x = {fmt(s.x * MM, 1)} mm, çentik: {s.notch}")
-        boundary = " (kademe geçişi: küçük çap)" if sec.on_step_boundary else ""
-        out(f"  d = {fmt(sec.diameter * MM, 1)} mm{boundary}")
+        out(f"  d = {fmt(sec.diameter * MM, 1)} mm{_diameter_source(sec)}")
         if sec.factors is not None:
             _print_factors(out, inp, sec)
         elif s.alpha_k is not None:
@@ -306,8 +345,9 @@ def print_fatigue_report(inp: ShaftInput, fres: FatigueResult, out: Callable[[st
         return
     _heading(out, "4. Özet")
     print_summary_table(fres, out, 14 if inp.basic else max(14, *(len(s.section.name) for s in fres.sections)))
-    if (note := governing_note(fres)) is not None:
-        out(note)
+    for note in (diameter_note(inp), governing_note(fres)):
+        if note is not None:
+            out(note)
 
     warnings = list(fres.table_warnings)
     if warnings:

@@ -1,4 +1,4 @@
-"""3. aşama: rulman, feder ve sıkı geçme seçimi, montaj, çakışma ve omuz kontrolü, genel sonuç."""
+"""3. aşama: rulman ve mil-göbek bağlantısı seçimi, montaj, çakışma ve omuz kontrolü, genel sonuç."""
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from .press_fit import (
     ShaftMaterial,
     select_press_fit,
 )
+from .spline import SplineResult, select_splines, spline_ends
 
 STATUS_OK = "UYGUN"
 
@@ -43,6 +44,7 @@ class MountResult:
     seat_diameter: float
     from_left: bool
     from_right: bool
+    bore: float | None = None    # kamalı göbeğin deliği; öbür parçalarda delik oturma çapındadır
 
     @property
     def side(self) -> str | None:
@@ -69,11 +71,12 @@ class SelectionResult:
     mounting: tuple[MountResult, ...]
     spans: tuple[AxialSpan, ...]
     collisions: tuple[tuple[AxialSpan, AxialSpan], ...]
-    coverage_warnings: tuple[str, ...]   # 2. aşama uyarıları + feder ve sıkı geçme yerleri
+    coverage_warnings: tuple[str, ...]   # 2. aşama uyarıları + mil-göbek bağlantılarının yerleri
     overall_status: str
     supports: tuple[AxialSupport, ...] = ()     # eksenel kuvvetin dayandığı yüzeyler; karara girmez
     press_fits: tuple[PressFitResult, ...] = ()
     carried: tuple[CarriedAxial, ...] = ()      # sıkı geçmelerin taşıdığı eksenel kuvvetler
+    splines: tuple[SplineResult, ...] = ()
 
     @property
     def shoulder_note(self) -> str | None:
@@ -89,7 +92,7 @@ class SelectionResult:
                 return m.side
         return None
 
-    def part_status(self, part: BearingResult | KeyResult | PressFitResult) -> str:
+    def part_status(self, part: BearingResult | KeyResult | PressFitResult | SplineResult) -> str:
         """Parça listesindeki durum: elemanı monte edilemeyen parça da YETERSİZ sayılır."""
         label = f"Yatak {part.label}" if isinstance(part, BearingResult) else part.element
         return part.status if self.mount_side(label) else STATUS_FAIL
@@ -143,10 +146,12 @@ def carried_axials(inp: ShaftInput, res: ShaftResult, press_fits: tuple[PressFit
                  for direction, ratio, force in _by_direction(loads[p.spec.element_index]))
 
 
-def axial_supports(inp: ShaftInput, res: ShaftResult, bearings: list[BearingResult], keys: tuple[KeyResult, ...],
+def axial_supports(inp: ShaftInput, res: ShaftResult, bearings: list[BearingResult],
+                   keys: tuple[KeyResult | SplineResult, ...],
                    press_fits: tuple[PressFitResult, ...] = ()) -> tuple[AxialSupport, ...]:
     """Eksenel kuvvetin dayandığı yüzeyler; bütün yük durumlarında, her yön için en büyük kuvvet.
-    Sıkı geçmeli elemanda kuvveti geçme taşıdığından yüzey aranmaz.
+    keys: eksenel kuvvet taşımayan bağlantılar (feder, kamalı mil). Sıkı geçmeli elemanda kuvveti geçme taşıdığından
+    yüzey aranmaz.
 
     Helis dişli kuvvetin yönündeki yüzünden dayanır. Sabit yatağın iç bileziğini mil, kuvvetin geldiği yandaki
     omuzla iter: ΣFx sağa ise bilezik sol yüzünden tutulur.
@@ -213,13 +218,15 @@ def analyze_selection(inp: ShaftInput, res: ShaftResult, fres: FatigueResult) ->
     keys = tuple(select_key(k, inp.elements[k.element_index].x, res.torque, steps, names[k.element_index])
                  for k in inp.keys)
     press_fits = select_press_fits(inp, res)
+    splines = select_splines(inp)
 
-    # Montaj
+    # Montaj: kamalı göbeğin deliği kamaların iç çapındadır, öbür parçalarınki kademe çapında
     mounting = []
+    bores = {s.element: s.profile.inner for s in splines}
     for label, x in element_positions(inp):
         idx = seat_step_index(steps, x, label)
-        left, right = mounting_sides(steps, idx)
-        mounting.append(MountResult(label, x, sorted_steps(steps)[idx].diameter, left, right))
+        left, right = mounting_sides(steps, idx, bores.get(label))
+        mounting.append(MountResult(label, x, sorted_steps(steps)[idx].diameter, left, right, bores.get(label)))
 
     # Çakışma: rulman genişlikleri ve göbek genişlikleri
     spans: list[AxialSpan] = []
@@ -229,13 +236,13 @@ def analyze_selection(inp: ShaftInput, res: ShaftResult, fres: FatigueResult) ->
             spans.append(AxialSpan(f"Yatak {b.label} rulmanı ({b.selected.name})", b.x - w / 2, b.x + w / 2))
     for k in keys:
         spans.append(AxialSpan(f"{k.element} göbeği", k.hub_start, k.hub_end))
-    for p in press_fits:
-        spans.append(AxialSpan(f"{p.element} göbeği", p.hub_start, p.hub_end))
+    for c in (*press_fits, *splines):
+        spans.append(AxialSpan(f"{c.element} göbeği", c.hub_start, c.hub_end))
     spans.sort(key=lambda s: s.start)
     collisions = tuple(find_collisions(spans))
 
-    # Kapsam: feder ve sıkı geçme yerleri kritik kesit listesinde olmalı; sıkı geçmede, momenti ortadakinden büyük olan
-    # göbek kenarı da. 2. aşamada uyarısı yazılan konum ikinci kez yazılmaz.
+    # Kapsam: bağlantıların yerleri kritik kesit listesinde olmalı; sıkı geçmede momenti ortadakinden büyük olan göbek
+    # kenarı, kamalı milde dış çap değişmeden kamaların bittiği yer de. 2. aşamada uyarısı yazılan konum ikinci kez yazılmaz.
     coverage = list(fres.coverage_warnings)
     section_xs = [*(s.x for s in fat.sections), *fres.coverage_positions]
     for k in keys:
@@ -249,9 +256,15 @@ def analyze_selection(inp: ShaftInput, res: ShaftResult, fres: FatigueResult) ->
             if not any(abs(x - xs) <= GEOM_TOL for xs in section_xs):
                 coverage.append(text)
                 section_xs.append(x)
+    wanted = [(s.x, f"{s.spec.name} yeri (x = {mm(s.x)} mm)") for s in splines] + \
+             [(x, f"Kamaların bittiği yer (x = {mm(x)} mm)") for x in spline_ends(inp)]
+    for x, text in wanted:
+        if not any(abs(x - xs) <= GEOM_TOL for xs in section_xs):
+            coverage.append(f"{text} kritik kesitler listesinde yok.")
+            section_xs.append(x)
 
     statuses = [s.status for s in fres.sections] + [b.status for b in bearings] + \
-               [k.status for k in keys] + [p.status for p in press_fits] + [m.status for m in mounting]
+               [c.status for c in (*keys, *press_fits, *splines)] + [m.status for m in mounting]
     failed = any(s == STATUS_FAIL for s in statuses) or bool(collisions)
     overall = STATUS_FAIL if failed else STATUS_OK
     if coverage:
@@ -264,7 +277,8 @@ def analyze_selection(inp: ShaftInput, res: ShaftResult, fres: FatigueResult) ->
         collisions=collisions,
         coverage_warnings=tuple(coverage),
         overall_status=overall,
-        supports=axial_supports(inp, res, bearings, keys, press_fits),
+        supports=axial_supports(inp, res, bearings, (*keys, *splines), press_fits),
         press_fits=press_fits,
         carried=carried_axials(inp, res, press_fits),
+        splines=splines,
     )

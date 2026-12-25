@@ -10,8 +10,8 @@ from dataclasses import dataclass
 
 from .fatigue_tables import ascii_key
 
-KIND_STEP, KIND_KEYWAY, KIND_PRESS = "kademe", "feder yuvası", "sıkı geçme"
-NOTCH_KINDS = (KIND_STEP, KIND_KEYWAY, KIND_PRESS)
+KIND_STEP, KIND_KEYWAY, KIND_PRESS, KIND_SPLINE = "kademe", "feder yuvası", "sıkı geçme", "kamalı mil"
+NOTCH_KINDS = (KIND_STEP, KIND_KEYWAY, KIND_PRESS, KIND_SPLINE)
 
 PHI_LIMIT = 0.67             # d/D bundan büyükse φ hesaba girer
 MIN_R_T, MAX_D_RATIO = 0.03, 0.98     # αk formüllerinin geçerlilik sınırları: r/t, d/D
@@ -20,6 +20,8 @@ RATIO_TOL = 1e-9
 # βk = katsayı·(Rm/1000)^üs (eğilme ve çekme); βk_b = çarpan·βk_e + ek (burulma)
 KEYWAY_COEFFICIENTS = (3.0, 0.38, 0.56, 0.1)
 PRESS_COEFFICIENTS = (2.7, 0.43, 0.65, 0.0)
+# Kamalı mil, gerilme iç çapla: βk_b = exp(katsayı·Rm²), βk_e = 1 + pay·(βk_b − 1); Rm [MPa]
+SPLINE_COEFFICIENTS = (4.2e-7, 0.45)
 
 
 def normalize_notch(name: str) -> str | None:
@@ -95,7 +97,12 @@ def step_factors(d1: float, d2: float, radius: float, yield_strength: float) -> 
 
 
 def strength_factors(kind: str, tensile_strength: float) -> NotchFactors:
-    """Feder yuvası ve sıkı geçme: βk yalnız çekme dayanımına bağlıdır."""
+    """Feder yuvası, sıkı geçme ve kamalı mil: βk yalnız çekme dayanımına bağlıdır."""
+    if kind == KIND_SPLINE:
+        power, share = SPLINE_COEFFICIENTS
+        torsion = math.exp(power * (tensile_strength / 1e6) ** 2)
+        bending = 1.0 + share * (torsion - 1.0)
+        return NotchFactors(bending, bending, torsion, kind)
     factor, exponent, share, extra = KEYWAY_COEFFICIENTS if kind == KIND_KEYWAY else PRESS_COEFFICIENTS
     bending = factor * (tensile_strength / 1e9) ** exponent
     torsion = share * bending + extra

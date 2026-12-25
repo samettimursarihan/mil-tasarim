@@ -1,6 +1,6 @@
 """Milin STEP modeli. cadquery yalnızca burada ve yalnızca gerektiğinde import edilir.
 
-Girdiler SI (m), CAD modeli mm'dir. Mil ekseni X, feder yuvaları +Z tarafındadır.
+Girdiler SI (m), CAD modeli mm'dir. Mil ekseni X, feder yuvaları +Z tarafındadır; kamalı kademede bir kama +Z yönündedir.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from pathlib import Path
 from .assembly import GEOM_TOL, sorted_steps
 from .models import CadInput, FilletInput, ShaftInput, ShaftStep
 from .selection import SelectionResult
+from .spline import SplineProfile, step_profiles
 
 
 class CadError(ValueError):
@@ -51,9 +52,23 @@ def _mm(value: float) -> float:
     return round(value * 1e3, 9)   # 0,015·1000 gibi çarpımların kayan nokta kalıntısını atar
 
 
+def _spline_gaps(cq, step: ShaftStep, profile: SplineProfile, reach: float):
+    """Kamalı kademede kama aralarının kapladığı hacim: çapı 2·reach olan silindirden iç daire ve kamalar çıkarılır.
+
+    reach mildeki en büyük yarıçaptan büyüktür; oluklar kademenin içinde kalan omuz yuvarlatmasını da keser.
+    """
+    length = _mm(step.end) - _mm(step.start)
+    plane = cq.Workplane("YZ", origin=(_mm(step.start), 0, 0))          # yerel x = Y, yerel y = Z
+    gaps = plane.circle(reach).circle(_mm(profile.inner) / 2).extrude(length)
+    tooth = plane.center(0, reach).rect(_mm(profile.width), 2 * reach).extrude(length)
+    for i in range(profile.teeth):
+        gaps = gaps.cut(tooth.rotate((0, 0, 0), (1, 0, 0), 360.0 * i / profile.teeth))
+    return gaps
+
+
 def build_shaft(steps: tuple[ShaftStep, ...], fillets: tuple[FilletInput, ...] = (), chamfer: float = 0.0,
-                keyways: tuple[Keyway, ...] = ()):
-    """Mili tek katı olarak kurar (cadquery Workplane, mm)."""
+                keyways: tuple[Keyway, ...] = (), splines: tuple[tuple[ShaftStep, SplineProfile], ...] = ()):
+    """Mili tek katı olarak kurar (cadquery Workplane, mm). splines: kamalı kademeler ve profilleri."""
     cq = import_cadquery()
     ordered = sorted_steps(steps)
     c = _mm(chamfer)
@@ -93,6 +108,9 @@ def build_shaft(steps: tuple[ShaftStep, ...], fillets: tuple[FilletInput, ...] =
         sketch = (plane.slot2D(_mm(k.length), _mm(k.width)) if k.form == "A"
                   else plane.rect(_mm(k.length), _mm(k.width)))
         shaft = shaft.cut(sketch.extrude(_mm(k.depth) + 1.0))
+    reach = max(_mm(s.diameter) for s in ordered) / 2 + 1.0
+    for step, profile in splines:
+        shaft = shaft.cut(_spline_gaps(cq, step, profile, reach))
 
     solids = shaft.solids().vals()
     if len(solids) != 1 or not solids[0].isValid():
@@ -128,7 +146,8 @@ def create_step_model(inp: ShaftInput, sres: SelectionResult | None, path: str |
         raise CadError("STEP modeli için 'fatigue.steps' (kademeler) gerekli. 'fatigue' bloğunu ekleyin.")
     cad = inp.cad or CadInput()
     keyways, warnings = keyways_from_selection(sres)
-    shape = build_shaft(inp.fatigue.steps, cad.fillets, cad.chamfer, keyways)
+    splines = tuple((s, p) for s, p in step_profiles(inp) if p is not None)
+    shape = build_shaft(inp.fatigue.steps, cad.fillets, cad.chamfer, keyways, splines)
     path = Path(path)
     export_step(shape, path)
     volume = shape.val().Volume() * 1e-9
