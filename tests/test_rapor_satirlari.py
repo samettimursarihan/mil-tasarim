@@ -26,7 +26,7 @@ from tests.test_yukler import NEW_EXAMPLES, OLD_EXAMPLES, analyze, design, run, 
 
 UNITS = {"mm": 1e-3, "m": 1.0, "µm": 1e-6, "MPa": 1e6, "GPa": 1e9, "N": 1.0, "kN": 1e3, "N·m": 1.0, "N/m": 1.0, "rad": 1.0,
          "rad/s": 1.0, "rad/m": 1.0, "saat": 1.0, "milyon devir": 1.0, "d/dk": 1.0, "N·m²": 1.0, "mm⁴": 1e-12, "kg/m": 1.0,
-         "mm³": 1e-9, "kg": 1.0}
+         "mm³": 1e-9, "kg": 1.0, "1/mm": 1e3}
 UNIT = re.compile(r"\s+(" + "|".join(re.escape(u) for u in sorted(UNITS, key=len, reverse=True)) + r")$")
 EXACT = {"0,56", "0,6", "0,5", "0,0005"}         # formüllerdeki ve girdideki sabitler, yuvarlanmış değil
 SUPERSCRIPT = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻", "0123456789-")

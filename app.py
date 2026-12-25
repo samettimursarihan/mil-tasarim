@@ -295,6 +295,8 @@ def render_form() -> dict[str, Any]:
 
     with tabs[3]:
         st.caption("Her kesitte ya βk ya da αk ile ηk doldurulur. x mm cinsindendir.")
+        st.caption("βk yerine otomatik yazarsanız program DIN 743'e göre hesaplar. Çentik türü kademe, feder yuvası ya da "
+                   "sıkı geçme olmalı; kademenin yarıçapı Yuvarlatma ve rapor sekmesinden alınır.")
         f.table(st, "sections", {"name": "Ad", "x_mm": "x", "notch": "Çentik türü", "beta_k": "βk", "alpha_k": "αk",
                                  "eta_k": "ηk"}, not on)
 

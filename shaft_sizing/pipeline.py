@@ -14,6 +14,7 @@ from .fatigue import FatigueResult, SectionResult, analyze_fatigue
 from .fatigue_plotting import plot_profile, plot_smith
 from .force_plotting import plot_forces
 from .models import ShaftInput, ShaftResult
+from .notch import KIND_STEP
 from .plotting import plot_diagrams
 from .report import bearing_order_note, key_axial_note, key_torsion_note
 from .selection import SelectionResult, analyze_selection
@@ -49,7 +50,9 @@ class Analysis:
     def cad(self) -> CadCheckResult | None:
         if self.inp.fatigue is None or self.inp.cad is None:
             return None
-        return check_cad(self.inp.fatigue.steps, self.inp.cad, self.sres)
+        fat = self.inp.fatigue
+        auto = tuple(s.x for s in fat.sections if s.auto and s.notch == KIND_STEP)
+        return check_cad(fat.steps, self.inp.cad, self.sres, auto)
 
     @cached_property
     def stiff(self) -> StiffnessResult | None:

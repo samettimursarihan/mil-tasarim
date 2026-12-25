@@ -17,8 +17,8 @@ import yaml
 
 from .elements import KIND_NAMES, names_for_kinds
 from .fatigue import TORSION_TYPES
-from .fatigue_tables import SURFACE_NAMES, normalize_surface
-from .input_loader import BEARING_NAMES, MASS_FIELDS, MASS_LIST, InputError, parse_input
+from .fatigue_tables import SURFACE_NAMES, ascii_key, normalize_surface
+from .input_loader import AUTO, BEARING_NAMES, MASS_FIELDS, MASS_LIST, InputError, is_auto, parse_input
 
 MAX_YAML_BYTES = 1024 * 1024
 KEY_LOCATIONS = ("gear", "coupling")     # formda 1. ve 2. elemanın feder alanlarının ön eki
@@ -84,6 +84,7 @@ SECTION_COLUMNS = {"name": "ad", "x_mm": "x", "notch": "çentik türü", "beta_k
 FILLET_COLUMNS = {"x_mm": "x", "r_mm": "r"}
 LOAD_COLUMNS = {"name": "ad", "x_mm": "x", "fy_n": "düşey", "fz_n": "yatay", "fa_n": "eksenel"}
 TEXT_COLUMNS = ("name", "notch")
+AUTO_TEXT = "otomatik"                   # βk hücresinde; dosyada 'auto'
 
 
 def element_field(slot: int, name: str) -> str:
@@ -239,14 +240,19 @@ def _text(value: Any) -> str:
     return " ".join(str(value).split())
 
 
+def _cell(column: str, value: Any) -> str | float | None:
+    if column in TEXT_COLUMNS:
+        return _text(value) or None
+    return AUTO_TEXT if column == "beta_k" and is_auto(value) else _number(value)
+
+
 def _rows(value: Any, columns: dict[str, str]) -> list[dict[str, Any]]:
     rows = []
     for item in _list(value):
         if not isinstance(item, dict):
             raise _NotRepresentable
         item = _dict(item, set(columns))
-        rows.append({c: (_text(item.get(c)) or None) if c in TEXT_COLUMNS else _number(item.get(c))
-                     for c in columns})
+        rows.append({c: _cell(c, item.get(c)) for c in columns})
     return rows
 
 
@@ -413,6 +419,14 @@ def _required(value: Any, label: str) -> int | float:
     return int(number) if number.is_integer() and abs(number) < 1e15 else number
 
 
+def _table_value(column: str, value: Any, label: str) -> str | int | float:
+    if column in TEXT_COLUMNS:
+        return value.strip()
+    if column == "beta_k" and isinstance(value, str) and ascii_key(value) in (AUTO_TEXT, AUTO):
+        return AUTO
+    return _required(value, label)
+
+
 def _table(rows: list[dict[str, Any]], title: str, columns: dict[str, str],
            optional: tuple[str, ...] = ()) -> list[dict[str, Any]]:
     """Tamamen boş satırları atlar; yarım kalan satırı satır numarasıyla bildirir."""
@@ -429,8 +443,7 @@ def _table(rows: list[dict[str, Any]], title: str, columns: dict[str, str],
                 missing += [columns[c] for c in ("alpha_k", "eta_k") if c not in filled]
         if missing:
             raise InputError(f"{title}, {number}. satır: {', '.join(missing)} boş.")
-        result.append({c: v.strip() if c in TEXT_COLUMNS else _required(v, f"{title}, {number}. satır, {columns[c]}")
-                       for c, v in filled.items()})
+        result.append({c: _table_value(c, v, f"{title}, {number}. satır, {columns[c]}") for c, v in filled.items()})
     return result
 
 

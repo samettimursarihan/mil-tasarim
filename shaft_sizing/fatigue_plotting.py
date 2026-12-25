@@ -282,7 +282,7 @@ def plot_smith(inp: ShaftInput, fres: FatigueResult, path: str | Path) -> Path:
 
 
 def build_smith_figure(inp: ShaftInput, fres: FatigueResult):
-    """Eğilme Smith diyagramı; kesitler σ_m ± βk·σ_vg/(b0·b1) çubukları olarak."""
+    """Eğilme Smith diyagramı; kesitler σ_m ± σ_vg,k/(b0·b1) çubukları olarak (elle girilen βk'de σ_vg,k = βk·σ_vg)."""
     fat = inp.fatigue
     assert fat is not None
     s_ed = fat.material.fatigue_strength * MPA
@@ -298,7 +298,7 @@ def build_smith_figure(inp: ShaftInput, fres: FatigueResult):
         st = sec.governing.stress
         if st is None:
             continue
-        amp = sec.section.beta_k * st.sigma_amplitude * MPA / (st.b0.value * b1)
+        amp = st.notch_amplitude * MPA / (st.b0.value * b1)
         bars.append((i, sec, st.sigma_mean * MPA, amp))
     # Aynı σ_m'deki çubukları okunabilirlik için hafifçe yana kaydır (yalnız çizimde). Uzun çubuk
     # solda durur; sağ üste yazılan etiketler böylece çubukların üstüne binmez.
@@ -365,7 +365,8 @@ def build_smith_figure(inp: ShaftInput, fres: FatigueResult):
                              xytext=(6, 4), textcoords="offset points", fontsize=8.5, color=color,
                              ha="left", va="bottom",
                              bbox={"boxstyle": "round,pad=0.15", "fc": "white", "ec": "none", "alpha": 0.85})
-    ax_zoom.set_title("Kesitler (yakınlaştırılmış)  ·  çubuk: σ_m ± βk·σ_vg/(b0·b1)\n"
+    amplitude = "σ_vg,k" if any(s.factors is not None for s in fres.sections) else "βk·σ_vg"
+    ax_zoom.set_title(f"Kesitler (yakınlaştırılmış)  ·  çubuk: σ_m ± {amplitude}/(b0·b1)\n"
                       "mavi alan: sürekli mukavemet bölgesi; çubuk içinde kalmalı",
                       loc="left", fontsize=10, color=TEXT)
     if any(xm != m for _, _, xm, _, m in bars_draw):

@@ -12,6 +12,7 @@ from .calculations import axial_at, axial_loads, moment_at, torque_at, worst
 from .elements import element_names
 from .fatigue_tables import TableValue, size_factor, surface_factor
 from .models import FatigueMaterial, LoadCase, NotchSection, ShaftInput, ShaftResult, ShaftStep
+from .notch import KIND_STEP, MAX_D_RATIO, MIN_R_T, NotchFactors, step_factors, strength_factors
 
 TAN36 = math.tan(math.radians(36.0))
 ZERO_REL_TOL = 1e-9          # |M| < 1e-9·M_max → M = 0, |T| < 1e-9·T → T = 0
@@ -127,6 +128,7 @@ class StressState:
     axial_mean: float = 0.0          # σ_çd
     axial_amplitude: float = 0.0     # σ_çg
     yield_case: SectionCase | None = None    # S_akma'yı belirleyen yük durumu
+    notch_amplitude: float = 0.0     # σ_vg,k: βk uygulanmış genlik (βk·σ_vg ya da ayrı faktörlerle)
 
     @property
     def safety(self) -> float:
@@ -138,19 +140,20 @@ class StressState:
         return self.sigma_amplitude == 0.0
 
 
-def evaluate_stress(moment: float, torque: float, diameter: float, beta_k: float, b1: float,
+def evaluate_stress(moment: float, torque: float, diameter: float, beta_k: float | NotchFactors, b1: float,
                     material: FatigueMaterial, yield_strength: float, torque_ratio: float = 1.0) -> StressState:
     """Eksenel kuvvet olmadan ve kuvvetler torkla değişmeden, tek M ve T ile gerilmeler."""
     return evaluate_cases((SectionCase(1.0, moment, torque),), diameter, beta_k, b1, material, yield_strength,
                           torque_ratio)
 
 
-def evaluate_cases(cases: tuple[SectionCase, ...], diameter: float, beta_k: float, b1: float,
+def evaluate_cases(cases: tuple[SectionCase, ...], diameter: float, beta_k: float | NotchFactors, b1: float,
                    material: FatigueMaterial, yield_strength: float, torque_ratio: float = 1.0) -> StressState:
     """Kesitin gerilmeleri. cases: yük durumları, ilki r = 1; varsa r = R durumu da içindedir.
 
     Eğilme genliği durumların en büyüğünden, eksenel gerilmenin ortalama ve genliği N₁ ile N_R'den,
-    akma emniyeti en elverişsiz durumdan bulunur.
+    akma emniyeti en elverişsiz durumdan bulunur. beta_k: elle girilen tek sayı ya da hesaplanan üç faktör; yalnız
+    genliğe uygulanır, σ_vm'ye ve akma kontrolüne girmez.
     """
     full = cases[0]
     other = next((c for c in cases if c.ratio == torque_ratio), full)
@@ -162,6 +165,12 @@ def evaluate_cases(cases: tuple[SectionCase, ...], diameter: float, beta_k: floa
     s_vg = amplitude_equivalent_stress(max(c.moment for c in cases), full.torque, diameter, torque_ratio, s_cg)
     smith = smith_limit(s_vm, material.fatigue_strength, material.bending_yield)
     b0 = size_factor(diameter)
+    if isinstance(beta_k, NotchFactors):
+        s_vgk = beta_k.amplitude(s_eg, s_cg, s_t * ((1.0 - torque_ratio) / 2.0))
+        safety_fatigue = fatigue_safety(smith, b0.value, b1, 1.0, s_vgk)
+    else:
+        s_vgk = beta_k * s_vg
+        safety_fatigue = fatigue_safety(smith, b0.value, b1, beta_k, s_vg)
 
     def yielding(c: SectionCase) -> float:
         return yield_safety(yield_strength, bending_stress(c.moment, diameter) + axial_stress(c.axial, diameter),
@@ -175,19 +184,22 @@ def evaluate_cases(cases: tuple[SectionCase, ...], diameter: float, beta_k: floa
         sigma_amplitude=s_vg,
         smith=smith,
         b0=b0,
-        safety_fatigue=fatigue_safety(smith, b0.value, b1, beta_k, s_vg),
+        safety_fatigue=safety_fatigue,
         safety_yield=yielding(weakest),
         axial_mean=s_cd,
         axial_amplitude=s_cg,
         yield_case=weakest,
+        notch_amplitude=s_vgk,
     )
 
 
-def required_diameter(cases: tuple[SectionCase, ...], beta_k: float, b1: float, material: FatigueMaterial,
-                      yield_strength: float, target: float, torque_ratio: float = 1.0) -> float | None:
+def required_diameter(cases: tuple[SectionCase, ...], beta_k: float | NotchFactors, b1: float,
+                      material: FatigueMaterial, yield_strength: float, target: float,
+                      torque_ratio: float = 1.0) -> float | None:
     """S_yorulma ≥ S ve S_akma ≥ S koşullarını birlikte sağlayan en küçük çap [m].
 
-    b0 çapla değiştiği için kapalı çözüm yoktur: logaritmik tarama + ikiye bölme.
+    b0 çapla değiştiği için kapalı çözüm yoktur: logaritmik tarama + ikiye bölme. βk çapla değişmez; hesaplanan
+    faktörler mevcut ölçülerdeki değerinde kalır.
     M = T = N = 0 ise None döner.
     """
     if all(c.unloaded for c in cases):
@@ -278,6 +290,7 @@ class SectionResult:
     required_diameter: float | None
     status: str
     warnings: tuple[str, ...]
+    factors: NotchFactors | None = None     # hesaplanan βk'ler; elle girilen βk'de None
 
     @property
     def unloaded(self) -> bool:
@@ -349,20 +362,44 @@ def coverage_checks(inp: ShaftInput, res: ShaftResult) -> list[tuple[float, str]
     return [(x, f"{text} kritik kesitler listesinde yok.") for x, text in checks if not covered(x)]
 
 
+def section_factors(inp: ShaftInput, section: NotchSection) -> NotchFactors | None:
+    """Kesitin hesaplanan βk'leri; βk elle girildiyse None."""
+    if not section.auto:
+        return None
+    fat = inp.fatigue
+    if section.notch != KIND_STEP:
+        return strength_factors(section.notch, fat.material.tensile_strength)
+    d1, d2 = next((left, right) for x, left, right in step_transitions(fat.steps) if abs(x - section.x) <= POSITION_TOL)
+    return step_factors(d1, d2, section.radius, inp.yield_strength)
+
+
+def _notch_warnings(name: str, factors: NotchFactors | None) -> list[str]:
+    """Kademe αk formüllerinin geçerlilik sınırları."""
+    step = factors.step if factors is not None else None
+    if step is None:
+        return []
+    found = ([("r/t", step.r / step.t, "<", MIN_R_T)] if step.r_t_low else []) + \
+        ([("d/D", step.d / step.big, ">", MAX_D_RATIO)] if step.d_ratio_high else [])
+    texts = [f"{ratio} = {value:.4f} {sign} {limit:g}".replace(".", ",") for ratio, value, sign, limit in found]
+    return [f"{name}: {text}, αk formülünün geçerli olduğu aralığın dışında; hesaplanan βk yine kullanıldı."
+            for text in texts]
+
+
 def analyze_section(inp: ShaftInput, res: ShaftResult, section: NotchSection, b1: float) -> SectionResult:
     fat = inp.fatigue
     assert fat is not None
     d, on_boundary = diameter_at(fat.steps, section.x)
-    warnings: list[str] = []
+    factors = section_factors(inp, section)
+    beta = section.beta_k if factors is None else factors
+    warnings: list[str] = _notch_warnings(section.name, factors)
 
     sides: list[SideResult] = []
     for side, cases in section_cases(inp, res, section.x):
         if all(c.unloaded for c in cases):
             sides.append(SideResult(side, cases, None, None))
             continue
-        stress = evaluate_cases(cases, d, section.beta_k, b1, fat.material, inp.yield_strength, fat.torque_ratio)
-        req = required_diameter(cases, section.beta_k, b1, fat.material, inp.yield_strength, inp.safety_factor,
-                                fat.torque_ratio)
+        stress = evaluate_cases(cases, d, beta, b1, fat.material, inp.yield_strength, fat.torque_ratio)
+        req = required_diameter(cases, beta, b1, fat.material, inp.yield_strength, inp.safety_factor, fat.torque_ratio)
         sides.append(SideResult(side, cases, stress, req))
         if not stress.no_fatigue and stress.smith <= 0.0:
             warnings.append(f"{section.name}: Smith sınırı σ_ed' ≤ 0, kesit yorulmaya karşı yetersiz.")
@@ -391,6 +428,7 @@ def analyze_section(inp: ShaftInput, res: ShaftResult, section: NotchSection, b1
         required_diameter=max(required) if required else None,
         status=status,
         warnings=tuple(dict.fromkeys(warnings)),
+        factors=factors,
     )
 
 

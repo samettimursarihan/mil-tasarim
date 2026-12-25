@@ -39,10 +39,14 @@ class TableValue:
     out_of_range: bool   # girdi tablo aralığı dışındaysa uç değer kullanılmıştır
 
 
+def ascii_key(name: str) -> str:
+    """Adın Türkçe harfsiz, küçük harfli yazılışı ('İnce Talaş' → 'ince_talas')."""
+    return "_".join(name.translate(_TR_ASCII).lower().replace("-", " ").split())
+
+
 def normalize_surface(name: str) -> str | None:
     """Yüzey adını tablo anahtarına çevirir ('ince talaş' → 'ince_talas'). Bulunamazsa None."""
-    key = name.strip().translate(_TR_ASCII).lower().replace("-", " ")
-    key = "_".join(key.split())
+    key = ascii_key(name)
     return key if key in B1_TABLE else None
 
 

@@ -109,7 +109,9 @@ def seat_notices(steps: tuple[ShaftStep, ...], fillets: tuple[FilletInput, ...],
     return result
 
 
-def check_cad(steps: tuple[ShaftStep, ...], cad: CadInput, sres: SelectionResult | None) -> CadCheckResult:
+def check_cad(steps: tuple[ShaftStep, ...], cad: CadInput, sres: SelectionResult | None,
+              auto_steps: tuple[float, ...] = ()) -> CadCheckResult:
+    """auto_steps: βk'si yarıçaptan hesaplanan kademe geçişleri; bunlara tablo değeri notu yazılmaz."""
     checks, notices = [], []
     for f in sorted(cad.fillets, key=lambda f: f.x):
         tr = _transition(steps, f.x)
@@ -120,7 +122,7 @@ def check_cad(steps: tuple[ShaftStep, ...], cad: CadInput, sres: SelectionResult
             notices.append(Notice(KIND_WARNING, (
                 f"x={num_mm(c.x)} mm'deki r={num_mm(c.radius)} mm yuvarlatma önerilen d/20–d/10 aralığının "
                 f"({num_mm(c.d_small / 20)}–{num_mm(c.d_small / 10)} mm) dışında.")))
-        if c.ratio < 0.1 - RATIO_TOL:
+        if c.ratio < 0.1 - RATIO_TOL and not any(abs(f.x - x) <= GEOM_TOL for x in auto_steps):
             ratio = f"{c.ratio:.3f}".replace(".", ",")
             notices.append(Notice(KIND_NOTE, (
                 f"x={num_mm(c.x)} mm: r/d = {ratio} < 0,1. βk≈1,5 tablo değeri r/d=0,1 içindir, "

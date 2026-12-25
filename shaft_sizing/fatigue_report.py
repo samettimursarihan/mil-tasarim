@@ -21,6 +21,7 @@ from .fatigue import (
 )
 from .fatigue_tables import SURFACE_NAMES
 from .models import ShaftInput
+from .notch import KEYWAY_COEFFICIENTS, KIND_KEYWAY, PHI_LIMIT, PRESS_COEFFICIENTS, NotchFactors, StepNotch
 from .report import case_note, fmt, fmt_signed, num, ratio_name, side_label
 
 MPA = 1e-6
@@ -28,6 +29,7 @@ MM = 1e3
 SQRT3 = math.sqrt(3.0)
 CONSTANT_TORSION_NOTE = ("Burulma sabit kabul edildi. Mil sık ters dönüyor ya da dur-kalk çalışıyorsa burulma türünü "
                          "değiştirin; gerçek emniyet hesaplanandan düşük olur.")
+AUTO_NOTE = "βk'si otomatik kesitlerde gerekli çap aranırken βk'ler mevcut ölçülerdeki değerinde kalır."
 VARIABLE_TORSION_NOTE = ("Eğilme ve burulma genliklerinin aynı anda etkidiği, çevrim sayısının sınırsız olduğu "
                          "varsayılır.")
 
@@ -59,6 +61,70 @@ def fmt_safety(value: float, digits: int = 3) -> str:
 
 def _side_text(side: int) -> str:
     return {-1: "x⁻ (sol)", 1: "x⁺ (sağ)", 0: "x"}[side]
+
+
+def beta_text(sec: SectionResult) -> str:
+    """Tablolardaki βk: '1,50'; otomatikse eğilme ve burulma, '1,66/1,34'."""
+    f = sec.factors
+    return fmt(sec.section.beta_k) if f is None else f"{fmt(f.bending)}/{fmt(f.torsion)}"
+
+
+def _ratio_line(out, name: str, alpha: str, value: float, support: str, n: float) -> None:
+    ratio = value / n
+    tail = " → 1 alınır" if ratio < 1 else ""
+    out(f"    {name} = {alpha}/{support} = {fmt(value, 3)}/{fmt(n, 3)} = {fmt(ratio, 3)}{tail}")
+
+
+def _print_step_factors(out, s: StepNotch, re_mpa: float, axial: bool) -> None:
+    d, big, r, t = (num_mm(v) for v in (s.d, s.big, s.r, s.t))
+    out(f"    D = {big} mm, r = {r} mm, t = (D − d)/2 = ({big} − {d})/2 = {t} mm")
+    curve = f"({r}/{d})·(1 + 2·{r}/{d})²"
+    out("    αk_e = 1 + 1/√(0,62·r/t + 11,6·(r/d)·(1 + 2r/d)² + 0,2·(r/t)³·d/D)")
+    out(f"         = 1 + 1/√(0,62·{r}/{t} + 11,6·{curve} + 0,2·({r}/{t})³·{d}/{big}) = {fmt(s.alpha_bending, 3)}")
+    if axial:
+        out("    αk_ç = 1 + 1/√(0,62·r/t + 7·(r/d)·(1 + 2r/d)²)")
+        out(f"         = 1 + 1/√(0,62·{r}/{t} + 7·{curve}) = {fmt(s.alpha_axial, 3)}")
+    out("    αk_b = 1 + 1/√(3,4·r/t + 38·(r/d)·(1 + 2r/d)² + (r/t)²·d/D)")
+    out(f"         = 1 + 1/√(3,4·{r}/{t} + 38·{curve} + ({r}/{t})²·{d}/{big}) = {fmt(s.alpha_torsion, 3)}")
+    ratio = fmt(s.d / s.big, 3)
+    if s.phi:
+        out(f"    d/D = {d}/{big} = {ratio} > {num(PHI_LIMIT)} → φ = 1/(4·√(t/r) + 2) = 1/(4·√({t}/{r}) + 2) = "
+            f"{fmt(s.phi, 4)}")
+    else:
+        out(f"    d/D = {d}/{big} = {ratio} ≤ {num(PHI_LIMIT)} → φ = 0")
+    out(f"    G'_e = 2,3·(1 + φ)/r = 2,3·(1 + {fmt(s.phi, 4)})/{r} = {fmt(s.gradient, 4)} 1/mm")
+    out(f"    G'_b = 1,15/r = 1,15/{r} = {fmt(s.gradient_torsion, 4)} 1/mm")
+    for index, gradient, n in (("e", s.gradient, s.support), ("b", s.gradient_torsion, s.support_torsion)):
+        out(f"    n_{index} = 1 + √G'_{index}·10^−(0,33 + Re/712) = 1 + √{fmt(gradient, 4)}·10^−(0,33 + {fmt(re_mpa, 1)}/712)"
+            f" = {fmt(n, 3)}")
+    _ratio_line(out, "βk_e", "αk_e", s.alpha_bending, "n_e", s.support)
+    if axial:
+        _ratio_line(out, "βk_ç", "αk_ç", s.alpha_axial, "n_e", s.support)
+    _ratio_line(out, "βk_b", "αk_b", s.alpha_torsion, "n_b", s.support_torsion)
+
+
+def _print_strength_factors(out, f: NotchFactors, rm_mpa: float, axial: bool) -> None:
+    factor, exponent, share, extra = KEYWAY_COEFFICIENTS if f.kind == KIND_KEYWAY else PRESS_COEFFICIENTS
+    bending = factor * (rm_mpa / 1000.0) ** exponent
+    torsion = share * bending + extra
+
+    def line(text: str, value: float) -> None:
+        out(f"    {text} = {fmt(value, 3)}{' → 1 alınır' if value < 1 else ''}")
+    names = "βk_e = βk_ç" if axial else "βk_e"
+    line(f"{names} = {num(factor)}·(Rm/1000)^{num(exponent)} = {num(factor)}·({fmt(rm_mpa, 1)}/1000)^{num(exponent)}", bending)
+    tail = f" + {num(extra)}" if extra else ""
+    line(f"βk_b = {num(share)}·βk_e{tail} = {num(share)}·{fmt(bending, 3)}{tail}", torsion)
+
+
+def _print_factors(out, inp: ShaftInput, sec: SectionResult) -> None:
+    """Otomatik βk'nin adımları; çekme faktörü yalnız eksenel genlik varken yazılır."""
+    f, m = sec.factors, inp.fatigue.material
+    axial = any(side.stress is not None and side.stress.axial_amplitude > 0 for side in sec.sides)
+    out("  βk otomatik (DIN 743-2):")
+    if f.step is not None:
+        _print_step_factors(out, f.step, inp.yield_strength * MPA, axial)
+    else:
+        _print_strength_factors(out, f, m.tensile_strength * MPA, axial)
 
 
 def _jumping(sec: SectionResult) -> str:
@@ -114,6 +180,14 @@ def _print_side(out, inp: ShaftInput, sec: SectionResult, side: SideResult, b1: 
     else:
         out(f"    σ_vm = √3·τ_bd = √3·{tau_m} = {fmt(st.sigma_mean * MPA)} MPa")
         out(f"    σ_vg = √(σ_eg² + 3τ_bg²) = √({s_eg}² + 3·{tau_a}²) = {fmt(st.sigma_amplitude * MPA)} MPa")
+    if (f := sec.factors) is not None:
+        bending, torsion = f"{fmt(f.bending, 3)}·{s_eg}", f"3·({fmt(f.torsion, 3)}·{tau_a})²"
+        if st.axial_amplitude > 0:
+            out("    σ_vg,k = √((βk_e·σ_eg + βk_ç·σ_çg)² + 3·(βk_b·τ_bg)²)")
+            bending = f"{bending} + {fmt(f.axial, 3)}·{fmt(st.axial_amplitude * MPA)}"
+        else:
+            out("    σ_vg,k = √((βk_e·σ_eg)² + 3·(βk_b·τ_bg)²)")
+        out(f"           = √(({bending})² + {torsion}) = {fmt(st.notch_amplitude * MPA)} MPa")
     s_ed, s_eak = fat.material.fatigue_strength * MPA, fat.material.bending_yield * MPA
     t1 = s_ed - st.sigma_mean * MPA * (1 - TAN36)
     t2 = s_eak - st.sigma_mean * MPA
@@ -127,6 +201,10 @@ def _print_side(out, inp: ShaftInput, sec: SectionResult, side: SideResult, b1: 
         out("    S_yorulma: σ_vg = 0 → yorulma yok (S = ∞)")
     elif st.smith <= 0:
         out("    S_yorulma: σ_ed' ≤ 0 → kesit yorulmaya karşı YETERSİZ (S = 0)")
+    elif sec.factors is not None:
+        out("    S_yorulma = σ_ed'·b0·b1/σ_vg,k")
+        out(f"              = {fmt(st.smith * MPA)}·{fmt(st.b0.value, 4)}·{fmt(b1, 4)}/{fmt(st.notch_amplitude * MPA)}"
+            f" = {fmt_safety(st.safety_fatigue)}")
     else:
         out("    S_yorulma = σ_ed'·b0·b1/(βk·σ_vg)")
         out(f"              = {fmt(st.smith * MPA)}·{fmt(st.b0.value, 4)}·{fmt(b1, 4)}/"
@@ -195,13 +273,17 @@ def print_fatigue_report(inp: ShaftInput, fres: FatigueResult, out: Callable[[st
     _heading(out, "3. Kritik kesitler")
     if axial:
         out("N₁: tam torktaki, N_R: r = R iken eksenel kuvvet (çekme artı).")
+    if any(sec.factors is not None for sec in fres.sections):
+        out(AUTO_NOTE)
     for sec in fres.sections:
         s = sec.section
         out("")
         out(f"■ {s.name} – x = {fmt(s.x * MM, 1)} mm, çentik: {s.notch}")
         boundary = " (kademe geçişi: küçük çap)" if sec.on_step_boundary else ""
         out(f"  d = {fmt(sec.diameter * MM, 1)} mm{boundary}")
-        if s.alpha_k is not None:
+        if sec.factors is not None:
+            _print_factors(out, inp, sec)
+        elif s.alpha_k is not None:
             out(f"  βk = 1 + ηk·(αk − 1) = 1 + {fmt(s.eta_k, 3)}·({fmt(s.alpha_k, 3)} − 1) = {fmt(s.beta_k, 3)}")
         else:
             out(f"  βk = {fmt(s.beta_k, 3)}")
@@ -248,21 +330,22 @@ def print_fatigue_report(inp: ShaftInput, fres: FatigueResult, out: Callable[[st
 
 def print_summary_table(fres: FatigueResult, out: Callable[[str], None] = print, width: int = 14) -> None:
     """width: kesit adı sütununun genişliği; daha uzun adlar kısaltılır."""
-    header = (f"{'x [mm]':>8} {'Kesit':<{width}} {'d [mm]':>6} {'βk':>5} {'σ_vg':>7} {'σ_vm':>7} {'σ_ed′':>7} "
+    beta = max(5, *(len(beta_text(sec)) for sec in fres.sections))
+    header = (f"{'x [mm]':>8} {'Kesit':<{width}} {'d [mm]':>6} {'βk':>{beta}} {'σ_vg':>7} {'σ_vm':>7} {'σ_ed′':>7} "
               f"{'b0':>6} {'b1':>5} {'S_yor.':>12} {'S_akma':>7} {'d_ger [mm]':>10}  Durum")
     out(header)
-    out(f"{'':8} {'':{width}} {'':6} {'':5} {'[MPa]':>7} {'[MPa]':>7} {'[MPa]':>7}")
+    out(f"{'':8} {'':{width}} {'':6} {'':{beta}} {'[MPa]':>7} {'[MPa]':>7} {'[MPa]':>7}")
     for sec in fres.sections:
         g = sec.governing
         x = f"{fmt(sec.section.x * MM, 1)}{side_label(g.side) if len(sec.sides) > 1 else ''}"
         name = sec.section.name[:width]
         if g.stress is None:
-            out(f"{x:>8} {name:<{width}} {fmt(sec.diameter * MM, 1):>6} {fmt(sec.section.beta_k):>5} "
+            out(f"{x:>8} {name:<{width}} {fmt(sec.diameter * MM, 1):>6} {beta_text(sec):>{beta}} "
                 f"{'–':>7} {'–':>7} {'–':>7} {'–':>6} {fmt(fres.b1.value):>5} {'–':>12} {'–':>7} {'–':>10}  {sec.status}")
             continue
         st = g.stress
         s_f = "yorulma yok" if st.no_fatigue else fmt_safety(st.safety_fatigue)
-        out(f"{x:>8} {name:<{width}} {fmt(sec.diameter * MM, 1):>6} {fmt(sec.section.beta_k):>5} "
+        out(f"{x:>8} {name:<{width}} {fmt(sec.diameter * MM, 1):>6} {beta_text(sec):>{beta}} "
             f"{fmt(st.sigma_amplitude * MPA):>7} {fmt(st.sigma_mean * MPA):>7} {fmt(st.smith * MPA):>7} "
             f"{fmt(st.b0.value, 3):>6} {fmt(fres.b1.value):>5} {s_f:>12} {fmt_safety(st.safety_yield):>7} "
             f"{fmt(sec.required_diameter * MM):>10}  {sec.status}")
@@ -277,7 +360,7 @@ def section_rows(fres: FatigueResult) -> list[list[str]]:
     for s in fres.sections:
         g = s.governing
         x = f"{fmt(s.section.x * MM, 1)}{side_label(g.side) if len(s.sides) > 1 else ''}"
-        head = [x, s.section.name, f"{s.diameter * MM:g}".replace(".", ","), fmt(s.section.beta_k)]
+        head = [x, s.section.name, f"{s.diameter * MM:g}".replace(".", ","), beta_text(s)]
         if g.stress is None:
             rows.append(head + ["–"] * 7 + [s.status])
             continue

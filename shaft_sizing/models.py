@@ -72,10 +72,15 @@ class ShaftStep:
 class NotchSection:
     name: str
     x: float                     # [m]
-    notch: str                   # çentik türü (serbest metin)
-    beta_k: float                # çentik etki faktörü
+    notch: str                   # çentik türü (serbest metin; βk otomatikse notch.NOTCH_KINDS'ten biri)
+    beta_k: float | None         # çentik etki faktörü; None: program hesaplar (otomatik)
     alpha_k: float | None = None # βk αk/ηk'den hesaplandıysa
     eta_k: float | None = None
+    radius: float | None = None  # otomatik βk'li kademede yuvarlatma yarıçapı, cad.fillets'ten [m]
+
+    @property
+    def auto(self) -> bool:
+        return self.beta_k is None
 
 
 @dataclass(frozen=True)

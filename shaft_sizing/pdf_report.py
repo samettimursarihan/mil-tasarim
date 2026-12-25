@@ -53,6 +53,7 @@ from .fatigue_report import (
 )
 from .fatigue_tables import SURFACE_NAMES
 from .models import ShaftInput, ShaftResult
+from .notch import KIND_STEP
 from .report import (
     FORCE_COLUMNS,
     describe_element,
@@ -89,6 +90,10 @@ INK, MUTED, RULE = colors.HexColor("#191919"), colors.HexColor("#666666"), color
 HEAD_BG = colors.HexColor("#e8f1fc")
 GREEN, RED, AMBER = colors.HexColor("#006c10"), colors.HexColor("#b3261e"), colors.HexColor("#9a5b00")
 
+# Kritik kesitler özet tablosunun sütun oranları; otomatik βk hücresi iki sayı içerir ("1,66/1,34")
+SECTION_WIDTHS = (1.35, 2.3, .8, .95, 1.15, 1.15, 1.3, 1.1, 1.8, 1.35, 1.15, 1.9)
+SECTION_WIDTHS_AUTO = (1.3, 2.25, .8, 1.5, 1.15, 1.15, 1.15, 1.0, 1.8, 1.35, 1.1, 1.75)
+
 DEFAULT_SOURCES = (
     "b0, b1, βk, feder ve rulman tabloları kullanıcı tarafından sağlandı.",
     "İlgili standartlar: ISO 281 (dinamik yük sayısı ve ömür), ISO 76 (statik yük sayısı), "
@@ -117,9 +122,13 @@ CONSTANT_TORSION = (
 )
 STAGE2_ASSUMPTIONS = (
     "Smith diyagramının üst sınırı tan36° eğimli doğrudur ve σ_eAk'de kesilir.",
-    "Kademe geçişinde küçük çap kullanılır. Yuvarlatma yarıçapı βk'yi otomatik değiştirmez.",
+    "Kademe geçişinde küçük çap kullanılır.",
     "b0 ve b1 tablolarında doğrusal interpolasyon yapılır; aralık dışında uç değer kullanılır.",
 )
+FIXED_NOTCH = " Yuvarlatma yarıçapı βk'yi otomatik değiştirmez."
+AUTO_NOTCH = ("Otomatik βk DIN 743-2'ye göre eğilme, çekme ve burulma için ayrı hesaplanır. Gerekli çap aranırken bu "
+              "değerler değişmez; çap değişirse hesabı yeni ölçülerle yineleyin.")
+AUTO_SOURCE = "Otomatik βk (αk formülleri, destek sayısı n, feder yuvası ve sıkı geçme değerleri): DIN 743-2."
 STAGE3_ASSUMPTIONS = (
     "Rulmanlar yalnızca radyal yük taşır; ömür L10'dur, düzeltme katsayısı kullanılmaz.",
     "Rulmanların eksenel tespiti kontrol edilmez.",
@@ -183,6 +192,14 @@ def _stage1_assumptions(d: ReportData) -> list[str]:
     if d.res.has_axial:
         items.append("Burkulma kontrol edilmez.")
     return items + list(STAGE1_ASSUMPTIONS[4:])
+
+
+def _stage2_assumptions(d: ReportData) -> list[str]:
+    first, transition, *rest = STAGE2_ASSUMPTIONS
+    auto = [s for s in d.inp.fatigue.sections if s.auto]
+    if not any(s.notch == KIND_STEP for s in auto):
+        transition += FIXED_NOTCH
+    return [first, transition, *([AUTO_NOTCH] if auto else []), *rest]
 
 
 def _has_roller(d: ReportData) -> bool:
@@ -413,7 +430,7 @@ def _inputs(d: ReportData) -> list:
             [[num_mm(s.start), num_mm(s.end), num_mm(s.diameter)] for s in fat.steps], [1, 1, 1]))
         flow += _headed_table([Paragraph("Kritik kesitler", H2)], _table(
             ["Kesit", "x [mm]", "Çentik", "βk", "αk", "ηk"],
-            [[s.name, num_mm(s.x), s.notch, fmt(s.beta_k),
+            [[s.name, num_mm(s.x), s.notch, "otomatik" if s.auto else fmt(s.beta_k),
               "–" if s.alpha_k is None else fmt(s.alpha_k), "–" if s.eta_k is None else fmt(s.eta_k)]
              for s in fat.sections], [3, 1, 3, 1, 1, 1]))
     if inp.keys:
@@ -552,9 +569,10 @@ def _summary(d: ReportData) -> list:
 
     if d.fres is not None:
         rows = [r[:-1] + [_status(r[-1])] for r in section_rows(d.fres)]
+        auto = any(s.factors is not None for s in d.fres.sections)
         flow += [*_headed_table([Paragraph("Kritik kesitler (gerilmeler MPa, çaplar mm)", H2)], _table(
             list(SECTION_COLUMNS),
-            rows, [1.35, 2.3, .8, .95, 1.15, 1.15, 1.3, 1.1, 1.8, 1.35, 1.15, 1.9], markup=(11,))),
+            rows, list(SECTION_WIDTHS_AUTO if auto else SECTION_WIDTHS), markup=(11,))),
             *([Paragraph(escape(note), BODY)] if (note := governing_note(d.fres)) is not None else []),
             Paragraph(f"b1 = {fmt(d.fres.b1.value, 3)}; ön çap = {fmt(d.fres.pre_diameter * MM)} mm", SMALL),
             Paragraph(f"<b>Not:</b> {escape(torsion_note(d.inp.fatigue.torque_ratio))}", BODY)]
@@ -616,7 +634,7 @@ def _assumptions_and_sources(d: ReportData) -> list:
             VARIABLE_TORSION_NOTE,
             "βk hem eğilme hem burulma genliğine uygulanır; akma kontrolüne girmez.",
         )
-        items += STAGE2_ASSUMPTIONS
+        items += _stage2_assumptions(d)
     if d.sres is not None:
         items += _stage3_assumptions(d)
     if d.cad is not None or d.model is not None:
@@ -628,6 +646,8 @@ def _assumptions_and_sources(d: ReportData) -> list:
     if cad is not None and cad.assumptions:
         flow += [Paragraph("Kullanıcı kabulleri", H2), *_bullets(cad.assumptions)]
     sources = cad.sources if cad is not None and cad.sources else DEFAULT_SOURCES
+    if d.inp.fatigue is not None and any(s.auto for s in d.inp.fatigue.sections):
+        sources = (*sources, AUTO_SOURCE)
     if d.sres is not None and any(b.has_axial for b in d.sres.bearings):
         sources = (*sources, AXIAL_SOURCE)
     if _has_roller(d):

@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from .assembly import DesignError, InputError
+from .assembly import DesignError, InputError, num_mm
 from .cad_checks import validate_cad_geometry
 from .calculations import angular_velocity
 from .elements import KIND_NAMES, names_for_kinds
-from .fatigue import beta_from_alpha_eta
+from .fatigue import POSITION_TOL, beta_from_alpha_eta, step_transitions
 from .fatigue_tables import SURFACE_NAMES, normalize_surface
 from .models import (
     BearingDesignInput,
@@ -32,6 +33,7 @@ from .models import (
     ShaftStep,
     StiffnessInput,
 )
+from .notch import KIND_STEP, NOTCH_KINDS, normalize_notch
 from .stiffness import poisson_ratio, tr_g
 
 POSITION_TOL_MM = 1e-9
@@ -59,6 +61,7 @@ ROTATIONS = {"cw": 1, "ccw": -1}
 BEARING_NAMES = ("A", "B")
 BEARING_KINDS = ("ball", "roller")
 MAX_HELIX_DEG = 45.0
+AUTO = "auto"                     # beta_k: βk'yi program hesaplar
 
 OPTIONAL_TOP_LEVEL = {"fatigue", "bearings_design", "keys", "cad", "stiffness", "rotation", "power_input",
                       "extra_loads"}
@@ -289,6 +292,8 @@ def parse_input(data: Any, base_dir: str | Path | None = None) -> ShaftInput:
     if data.get("keys") is not None:
         keys = _parse_keys(data["keys"], listed)
     cad = _parse_cad(data["cad"], fatigue) if data.get("cad") is not None else None
+    if fatigue is not None:
+        fatigue = _with_fillet_radii(fatigue, cad)
     stiffness = None
     if data.get("stiffness") is not None:
         if fatigue is None:
@@ -572,6 +577,39 @@ def _check_item(item: Any, required: set[str], optional: set[str], path: str) ->
         raise InputError(f"Bilinmeyen alan(lar): {names}. Yazım hatası olabilir.")
 
 
+def is_auto(value: Any) -> bool:
+    return isinstance(value, str) and value.strip().lower() == AUTO
+
+
+def _auto_notch(notch: Any, name: str, x: float, path: str, steps: tuple[ShaftStep, ...]) -> str:
+    """βk'si otomatik olan kesitin çentik türü (NOTCH_KINDS'teki yazılışıyla)."""
+    kind = normalize_notch(notch) if isinstance(notch, str) else None
+    if kind is None:
+        raise InputError(f"'{name}' kesitinde βk otomatik; çentik türü ('{path}.notch') {', '.join(NOTCH_KINDS[:-1])} "
+                         f"ya da {NOTCH_KINDS[-1]} olmalı (girilen: {notch!r}).")
+    places = [xt for xt, _, _ in step_transitions(steps)]
+    if kind == KIND_STEP and not any(abs(xt - x * 1e-3) <= POSITION_TOL for xt in places):
+        raise InputError(f"'{name}' kesitinin çentiği kademe ama x = {num_mm(x * 1e-3)} mm'de kademe geçişi yok. "
+                         f"Kademe geçişleri: {', '.join(map(num_mm, places)) or 'yok'}.")
+    return kind
+
+
+def _with_fillet_radii(fatigue: FatigueInput, cad: CadInput | None) -> FatigueInput:
+    """βk'si otomatik olan kademelere, aynı geçişe 'cad.fillets' ile verilen yarıçapı yazar."""
+    sections = []
+    for s in fatigue.sections:
+        if s.auto and s.notch == KIND_STEP:
+            radius = next((f.radius for f in (cad.fillets if cad is not None else ())
+                           if abs(f.x - s.x) <= POSITION_TOL), None)
+            if radius is None:
+                raise InputError(f"'{s.name}' kesitinde βk otomatik ama x = {num_mm(s.x)} mm'deki kademe geçişinin "
+                                 "yuvarlatma yarıçapı yok. Yarıçapı 'cad.fillets' listesine (arayüzde “Yuvarlatma ve "
+                                 "rapor” sekmesine) ekleyin.")
+            s = replace(s, radius=radius)
+        sections.append(s)
+    return replace(fatigue, sections=tuple(sections))
+
+
 def _parse_fatigue(data: Any, re_mpa: float, positions_mm: list[tuple[str, float]]) -> FatigueInput:
     """positions_mm: kademelerin kapsaması gereken (ad, konum) çiftleri."""
     _check_keys(data, FATIGUE_SCHEMA, "fatigue", optional={"torque_ratio"})
@@ -620,6 +658,8 @@ def _parse_fatigue(data: Any, re_mpa: float, positions_mm: list[tuple[str, float
         if s2 < e1 - POSITION_TOL_MM:
             raise InputError(f"Kademeler çakışıyor: [{s1:g}, {e1:g}] ve [{s2:g}, {e2:g}] mm.")
     shaft_start, shaft_end = steps_mm[0][0], steps_mm[-1][1]
+    mm = 1e-3
+    steps = tuple(ShaftStep(s * mm, e * mm, d * mm) for s, e, d in steps_mm)
 
     # Kritik kesitler
     sections_raw = data["sections"]
@@ -636,7 +676,12 @@ def _parse_fatigue(data: Any, re_mpa: float, positions_mm: list[tuple[str, float
         if has_beta and has_alpha_eta:
             raise InputError(f"'{name}' kesitinde ya beta_k ya da alpha_k ile eta_k verilmeli, ikisi birden değil.")
         alpha = eta = None
-        if has_beta:
+        beta: float | None
+        if has_beta and is_auto(item["beta_k"]):
+            beta = None
+        elif isinstance(item.get("beta_k"), str):
+            raise InputError(f"'{path}.beta_k' bir sayı ya da {AUTO} olmalı (girilen: {item['beta_k']!r}).")
+        elif has_beta:
             beta = _as_number(item["beta_k"], f"{path}.beta_k")
         elif "alpha_k" in item and "eta_k" in item:
             alpha = _as_number(item["alpha_k"], f"{path}.alpha_k")
@@ -648,20 +693,19 @@ def _parse_fatigue(data: Any, re_mpa: float, positions_mm: list[tuple[str, float
             beta = beta_from_alpha_eta(alpha, eta)
         else:
             raise InputError(f"'{name}' kesitinde beta_k veya alpha_k ile eta_k birlikte verilmeli.")
-        if beta < 1:
+        if beta is not None and beta < 1:
             raise InputError(f"'{name}' kesitinde βk en az 1 olmalı (girilen: {beta:g}).")
         if not shaft_start - POSITION_TOL_MM <= x <= shaft_end + POSITION_TOL_MM:
             raise InputError(f"'{name}' kesiti (x = {x:g} mm) mil kademelerinin dışında "
                              f"({shaft_start:g}–{shaft_end:g} mm).")
-        sections.append(NotchSection(name=name, x=x * 1e-3, notch=str(item["notch"]),
-                                     beta_k=beta, alpha_k=alpha, eta_k=eta))
+        notch = str(item["notch"]) if beta is not None else _auto_notch(item["notch"], name, x, path, steps)
+        sections.append(NotchSection(name=name, x=x * 1e-3, notch=notch, beta_k=beta, alpha_k=alpha, eta_k=eta))
 
     for label, xe in positions_mm:
         if not shaft_start - POSITION_TOL_MM <= xe <= shaft_end + POSITION_TOL_MM:
             raise InputError(f"{label} (x = {xe:g} mm) mil kademelerinin dışında "
                              f"({shaft_start:g}–{shaft_end:g} mm). Kademeler tüm elemanları kapsamalı.")
 
-    mm = 1e-3
     return FatigueInput(
         material=FatigueMaterial(
             fatigue_strength=sigma_ed * 1e6,
@@ -670,7 +714,7 @@ def _parse_fatigue(data: Any, re_mpa: float, positions_mm: list[tuple[str, float
             shear_allowable=tau_em * 1e6,
         ),
         surface=surface,
-        steps=tuple(ShaftStep(s * mm, e * mm, d * mm) for s, e, d in steps_mm),
+        steps=steps,
         sections=tuple(sections),
         torque_ratio=torque_ratio,
     )
