@@ -6,8 +6,9 @@ import math
 from collections.abc import Callable
 
 from shaft_sizing.input_loader import DesignError
-from shaft_sizing.report import fmt, num
+from shaft_sizing.report import fmt
 
+from .formatting import plain
 from .models import GEAR_NAMES, GearPairInput, Geometry, Pair
 
 SHIFT_LIMITS = (-1.0, 1.5)
@@ -112,7 +113,7 @@ def _shifts_for_distance(inp: GearPairInput, alpha_t: float, alpha_wt: float, vi
     for name, x in zip(("x1", "x2"), shifts):
         if not SHIFT_LIMITS[0] - SHIFT_TOL <= x <= SHIFT_LIMITS[1] + SHIFT_TOL:
             raise DesignError(
-                f"Eksen aralığı a = {num(inp.center_distance)} mm bu dişlerle olmaz: gereken profil kaydırma "
+                f"Eksen aralığı a = {plain(inp.center_distance)} mm bu dişlerle olmaz: gereken profil kaydırma "
                 f"{name} = {fmt(x, 3)}, −1…1,5 dışında. Kaydırmasız eksen aralığı a_d = {fmt(reference, 3)} mm; a'yı buna "
                 "yaklaştırın ya da modülü, diş sayılarını veya helis açısını değiştirin.")
     return shifts, q
@@ -146,7 +147,7 @@ def pair_geometry(inp: GearPairInput, module: float) -> Geometry:
         a = inp.center_distance
         cos_wt = a_d * math.cos(alpha_t) / a
         if cos_wt >= 1:
-            raise DesignError(f"Eksen aralığı a = {num(a)} mm bu dişler için çok küçük: temel dairelerin yarıçapları "
+            raise DesignError(f"Eksen aralığı a = {plain(a)} mm bu dişler için çok küçük: temel dairelerin yarıçapları "
                               f"toplamı {fmt(a_d * math.cos(alpha_t), 3)} mm'yi aşmalı. Kaydırmasız eksen aralığı a_d = "
                               f"{fmt(a_d, 3)} mm; a'yı büyütün ya da modülü veya diş sayılarını küçültün.")
         alpha_wt = math.acos(cos_wt)

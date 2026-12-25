@@ -6,8 +6,9 @@ import math
 from collections.abc import Iterator
 from dataclasses import fields
 
-from shaft_sizing.report import fmt, num
+from shaft_sizing.report import fmt
 
+from .formatting import plain
 from .geometry import pair_geometry
 from .models import (
     GEAR_NAMES,
@@ -18,6 +19,7 @@ from .models import (
     FlankStress,
     Forces,
     GearDesign,
+    GearMaterial,
     GearPairInput,
     GearPairResult,
     Geometry,
@@ -44,6 +46,11 @@ def _shortfall(value: float, limit: float) -> str:
     while fmt(value, digits) == fmt(limit, digits) and digits < 12:
         digits += 1
     return f"{fmt(value, digits)} < {fmt(limit, digits)}"
+
+
+def tip_limit(material: GearMaterial) -> float:
+    """En küçük diş başı kalınlığı [mn'in katı]"""
+    return THIN_TIP_HARDENED if material.hardened else THIN_TIP
 
 
 def _failures(inp: GearPairInput, root: RootStress, flank: FlankStress) -> tuple[str, ...]:
@@ -80,11 +87,11 @@ def _gear_notices(inp: GearPairInput, geo: Geometry, root: RootStress) -> Iterat
                          f"{title}: öteki dişlinin başı evolventin başladığı yerin altına iniyor (girişim); kavrama "
                          f"doğrusunda {fmt(reach, 3)} mm < {fmt(needed, 3)} mm. Çoğu zaman x1 + x2'yi büyütmek gerekir.")
         hardened = inp.materials[i].hardened
-        limit = (THIN_TIP_HARDENED if hardened else THIN_TIP) * mn
+        limit = tip_limit(inp.materials[i]) * mn
         if geo.tip_thickness[i] < limit:
             yield Notice(WARNING, f"thin_tip_{i + 1}",
                          f"{title}: diş başı ince, sa = {fmt(geo.tip_thickness[i], 3)} mm < "
-                         f"{num(limit / mn)}·mn = {fmt(limit, 3)} mm ({'sertleştirilmiş' if hardened else 'sertleştirilmemiş'}"
+                         f"{plain(tip_limit(inp.materials[i]))}·mn = {fmt(limit, 3)} mm ({'sertleştirilmiş' if hardened else 'sertleştirilmemiş'}"
                          " diş). x'i küçültün.")
         q_s = root.tooth[i].q_s
         if not NOTCH_RANGE[0] <= q_s <= NOTCH_RANGE[1]:
@@ -102,7 +109,7 @@ def _pair_notices(inp: GearPairInput, geo: Geometry, forces: Forces, k: LoadFact
         yield Notice(WARNING, "kv_range", f"KV formülü bu hızda geçerli değil: xv = {fmt(k.xv, 2)} (sınır: {limit}). KV'yi "
                                           "ölçümden ya da ayrıntılı hesaptan alıp factors.kv ile girin.")
     if psi > (limit := width_ratio_limit(inp.quality)) + TOL:
-        yield Notice(WARNING, "wide_face", f"Diş geniş: ψ = b/(π·mn) = {fmt(psi, 2)} > {num(limit)} (kalite "
+        yield Notice(WARNING, "wide_face", f"Diş geniş: ψ = b/(π·mn) = {fmt(psi, 2)} > {plain(limit)} (kalite "
                                            f"{inp.quality}). Yük genişliğe eşit dağılmaz.")
     angle = math.degrees(forces.alpha_wn)
     if not NORMAL_ANGLE_RANGE[0] - 1e-6 <= angle <= NORMAL_ANGLE_RANGE[1] + 1e-6:
@@ -114,7 +121,7 @@ def _pair_notices(inp: GearPairInput, geo: Geometry, forces: Forces, k: LoadFact
         rule = f"{', '.join(computed)} düşük yük kuralıyla alındı." if computed else "KV, KHα ve KFα elle girildi."
         yield Notice(NOTE, "low_line_load", f"Çizgisel yük düşük: w = KA·Ft/b = {fmt(k.line_load, 1)} < 100 N/mm. {rule}")
     if inp.module is not None and inp.module not in MODULE_SERIES:
-        yield Notice(NOTE, "nonstandard_module", f"mn = {num(inp.module)} mm standart modül serisinde (DIN 780, 1. seri) "
+        yield Notice(NOTE, "nonstandard_module", f"mn = {plain(inp.module)} mm standart modül serisinde (DIN 780, 1. seri) "
                                                  "yok.")
     if inp.reversing and inp.root_safety < SAFE_REVERSING_ROOT:
         yield Notice(NOTE, "reversing_safety", "Dişler iki yönde de zorlanıyor (reversing: true) ama diş dibi emniyeti "

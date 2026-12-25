@@ -16,8 +16,9 @@ from shaft_sizing.input_loader import (
     _positive,
     is_auto,
 )
-from shaft_sizing.report import fmt, num
+from shaft_sizing.report import fmt
 
+from .formatting import plain
 from .geometry import tool_tip_half_width
 from .models import GearFactors, GearMaterial, GearPairInput, Lubrication, Pair, Tool
 from .tables import DRIVERS, MACHINES, application_factor, find_name, materials
@@ -37,29 +38,29 @@ POSITIVE_PAIRS = ("y_nt", "y_delta_rel", "y_r_rel", "y_x", "z_nt", "z_w", "z_x",
 def _in_range(value: Any, path: str, label: str, low: float, high: float, unit: str = "") -> float:
     number = _as_number(value, path)
     if not low <= number <= high:
-        raise InputError(f"{label} ('{path}') {num(low)}…{num(high)}{unit} arasında olmalı (girilen: {num(number)}).")
+        raise InputError(f"{label} ('{path}') {plain(low)}…{plain(high)}{unit} arasında olmalı (girilen: {plain(number)}).")
     return number
 
 
 def _above_zero(value: Any, path: str, label: str, high: float | None = None) -> float:
     number = _as_number(value, path)
     if number <= 0 or high is not None and number > high:
-        limit = "sıfırdan büyük" + (f" ve en çok {num(high)}" if high is not None else "")
-        raise InputError(f"{label} ('{path}') {limit} olmalı (girilen: {num(number)}).")
+        limit = "sıfırdan büyük" + (f" ve en çok {plain(high)}" if high is not None else "")
+        raise InputError(f"{label} ('{path}') {limit} olmalı (girilen: {plain(number)}).")
     return number
 
 
 def _at_least(value: Any, path: str, label: str, low: float) -> float:
     number = _as_number(value, path)
     if number < low:
-        raise InputError(f"{label} ('{path}') en az {num(low)} olmalı (girilen: {num(number)}).")
+        raise InputError(f"{label} ('{path}') en az {plain(low)} olmalı (girilen: {plain(number)}).")
     return number
 
 
 def _integer(value: Any, path: str, label: str, low: int, high: int) -> int:
     number = _as_number(value, path)
     if number != int(number) or not low <= number <= high:
-        raise InputError(f"{label} ('{path}') {low}…{high} arasında bir tam sayı olmalı (girilen: {num(number)}).")
+        raise InputError(f"{label} ('{path}') {low}…{high} arasında bir tam sayı olmalı (girilen: {plain(number)}).")
     return int(number)
 
 
@@ -138,8 +139,8 @@ def _parse_tool(gear: dict[str, Any], alpha: float) -> Tool:
                 _in_range(given.get("tip_radius", default.tip_radius), f"{path}.tip_radius", "Takımın uç yarıçapı", 0, 0.5))
     if tool_tip_half_width(alpha, tool.dedendum, tool.tip_radius) < 0:
         largest = (math.pi / 4 - tool.dedendum * math.tan(alpha)) * math.cos(alpha) / (1 - math.sin(alpha))
-        raise InputError(f"Takımın uç yarıçapı ('{path}.tip_radius': {num(tool.tip_radius)}) bu takıma sığmıyor. "
-                         f"αn = {num(round(math.degrees(alpha), 6))}° ve dedendum = {num(tool.dedendum)} için tip_radius "
+        raise InputError(f"Takımın uç yarıçapı ('{path}.tip_radius': {plain(tool.tip_radius)}) bu takıma sığmıyor. "
+                         f"αn = {plain(round(math.degrees(alpha), 6))}° ve dedendum = {plain(tool.dedendum)} için tip_radius "
                          f"en çok {fmt(math.floor(largest * 1e3) / 1e3, 3)} olabilir.")
     return tool
 
