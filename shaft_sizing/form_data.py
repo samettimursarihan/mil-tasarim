@@ -166,6 +166,25 @@ def change_kinds(old: dict[str, Any], form: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def place_gear(form: dict[str, Any], slot: int, values: dict[str, Any], drives: bool) -> dict[str, Any]:
+    """Dişli hesabının sonucu mil formunun bir elemanına (0 ya da 1) yazılmış yeni form; verilen form değişmez.
+
+    values: gear_sizing.transfer.shaft_values. drives: dişli bu mili döndürüyor (çark); değilse gücü öteki eleman verir.
+    Elemanın yeri, kavrama yeri, bağlantısı, milin dönüş yönü ve öteki eleman olduğu gibi kalır."""
+    result = copy.deepcopy(form)
+    result[f"element{slot + 1}"] = KIND_NAMES["gear"]
+    result = change_kinds(form, result)
+    result |= {name: values[name] for name in ("power_kw", "speed_rpm")}
+    result |= {element_field(slot, name): values[name] for name in ("pitch_diameter_mm", "pressure_angle_deg",
+                                                                    "helix_angle_deg")}
+    if values["hand"] is not None:
+        result[element_field(slot, "hand")] = _chosen(values["hand"], HAND_CHOICES)
+    if values["mass_kg"] is not None:
+        result[MASS_SLOTS[slot]] = values["mass_kg"]
+    result["power_input"] = tuple(POWER_CHOICES)[slot if drives else 1 - slot]
+    return result
+
+
 def is_positive(value: Any) -> bool:
     """Alandaki yazı sıfırdan büyük bir sayı mı?"""
     try:
@@ -462,6 +481,8 @@ def form_from_data(data: Any) -> dict[str, Any]:
     Sayı olarak okunabilen ama hesaba uygun olmayan değerler (ör. güç 0) ve eksik alanlar forma
     aktarılır; kullanıcı formda düzeltir. Forma sığmayan girdide doğrulama hatası yükseltilir.
     """
+    if isinstance(data, dict) and "gear_pair" in data:
+        raise InputError("Bu bir dişli tasarımı; Dişli çifti sayfasında açın.")
     data, _ = strip_catalog(data)
     problem = InputError("Tasarım dosyasının yapısı mil girdisine uymuyor.")
     try:
