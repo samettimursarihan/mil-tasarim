@@ -102,8 +102,6 @@ katsayısı 2, hedef rulman ömrü 20.000 saat. Güç 1. dişliden girer, 2. di�
 
 Serbest yatak makaralı seçilirse B yatağı 6306 yerine NU 206 olur.
 
-![Ara milin kuvvet şeması; kesme, moment, tork ve eksenel kuvvet diyagramları; mil profili, Smith diyagramı ve sehim eğrileri](docs/arayuz_grafikler.png)
-
 <details>
 <summary>Diğer ekran görüntüleri</summary>
 
@@ -114,6 +112,10 @@ Serbest yatak makaralı seçilirse B yatağı 6306 yerine NU 206 olur.
 | Uyarılar | YETERSİZ sonuç | Hatalı girdi |
 |---|---|---|
 | ![Uyarılar sekmesi](docs/arayuz_uyarilar.png) | ![Monte edilemeyen rulman](docs/arayuz_yetersiz.png) | ![Girdi hatası mesajı](docs/arayuz_hata.png) |
+
+Grafikler sekmesi, ara mil:
+
+![Ara milin kuvvet şeması; kesme, moment, tork ve eksenel kuvvet diyagramları; mil profili, Smith diyagramı ve sehim eğrileri](docs/arayuz_grafikler.png)
 
 </details>
 
@@ -177,6 +179,13 @@ Hesapta geometri eksenel simetrik, yük birinci harmonik olarak alındı; çöz�
 
 Kayma etkisi açıkken fark sehimde %1'den, birinci kritik devirde %0,5'ten azdır. Basit kiriş
 teorisi l/d = 3 için sehmi %19 düşük, kritik devri %11 yüksek verir.
+
+### İkinci programla karşılaştırma
+
+Aynı yöntem ayrı bir programda ikinci kez yazıldı ve rastgele üretilen 7.801 milde sonuçlar
+karşılaştırıldı: kuvvetler, iç kuvvetler, çap, yorulma emniyeti, rulman ve feder seçimi, omuz
+kontrolü, sehim, eğim, ilk üç kritik devir, burulma ve genel sonuç. Kararlar ve seçilen parçalar
+hep aynı çıktı, sayılardaki fark %0,1'in altında kaldı. İkinci program bu depoda yoktur.
 
 ### Testler
 
@@ -248,7 +257,8 @@ ball bearings (optionally an NU cylindrical roller bearing at the floating end) 
 checks assembly and whether each axial force has a shaft shoulder to rest on, and optionally
 checks stiffness (deflection, slope, first three critical speeds, twist) using Timoshenko beam
 elements. For plain shafts with l/d from 3 to 10, the results agree with a separate 3D linear
-elasticity calculation within 1% for deflection and 0.5% for the first critical speed. The tool
+elasticity calculation within 1% for deflection and 0.5% for the first critical speed. A separately
+written second program gave the same decisions, and values within 0.1%, on 7,801 random shafts. The tool
 has a Streamlit interface and a command line, and exports a PDF calculation report and a STEP
 model. The interface and reports are in Turkish. Bearings are treated as rigid; gyroscopic
 effects, buckling and the effect of the axial force on deflection are ignored; shoulder height,
