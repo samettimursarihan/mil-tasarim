@@ -29,10 +29,10 @@ SIZE_CLASS_NAMES = {"normal": "normal", "hard": "sert", "cast": "döküm"}
 ASSUMPTIONS = (
     "Sürekli çalışma (sonsuz ömür) ve sabit yük; zamanla değişen yük KA ile hesaba girer.",
     "Tablodaki malzemede mukavemet aralığının alt sınırı kullanılır.",
-    "KHβ = 1,25 rijit mil ve yatak içindir; esnek milde ya da konsol dişlide factors.kh_beta girin.",
     "Ölçüler boşluksuz anma ölçüleridir; diş kalınlığı payı ve yan boşluk yok.",
     "Dişliler dolu gövdelidir; feder yuvasıyla diş dibi arasındaki kalınlık denetlenmez.",
 )
+RIGID_SHAFT = "KHβ = 1,25 rijit mil ve yatak içindir; esnek milde ya da konsol dişlide factors.kh_beta girin."
 NO_LUBRICATION = "Yağ ve yüzey pürüzlülüğü girilmedi: ZL = ZV = ZR = 1."
 OUT_OF_SCOPE = ("Kapsam dışı: iç dişli, konik dişli, sonsuz vida, planet dişli; yenme (scuffing), aşınma ve ısınma "
                 "hesaplanmaz.")
@@ -620,7 +620,7 @@ def _print_summary(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
 def assumption_lines(inp: GearPairInput) -> list[str]:
     no_oil = inp.lubrication.viscosity_40 is None and inp.lubrication.roughness is None and \
         inp.factors.z_l is None and inp.factors.z_v is None and inp.factors.z_r is None
-    return [*ASSUMPTIONS, *([NO_LUBRICATION] if no_oil else []), OUT_OF_SCOPE]
+    return [*ASSUMPTIONS, *([RIGID_SHAFT] if inp.factors.kh_beta is None else []), *([NO_LUBRICATION] if no_oil else []), OUT_OF_SCOPE]
 
 
 def print_gear_report(design: GearDesign, out: Out = print) -> None:

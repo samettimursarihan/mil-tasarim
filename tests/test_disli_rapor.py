@@ -190,6 +190,7 @@ def test_assumptions():
     for text in ("sonsuz ömür", "alt sınırı", "KHβ = 1,25 rijit", "boşluksuz", "dolu gövdeli", "Kapsam dışı", "scuffing"):
         assert text in dry and text in oiled
     assert "ZL = ZV = ZR = 1." in dry and "ZL = ZV = ZR = 1." not in oiled
+    assert "rijit mil" not in "\n".join(report(case("D4")))         # KHβ elle girildi
 
 
 def test_notices_are_in_the_report():
