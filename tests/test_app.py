@@ -806,3 +806,107 @@ def test_governing_load_case_is_shown(quick, at):
     row = table[table["Büyüklük"] == "Kasnakta sehim"].iloc[0]
     assert row["Değer"] == "76,14 µm (r = −1)"
     assert any("sınırın 1,36 katı" in e.value for e in at.error)
+
+
+# ------------------------------------------------------------------ sıkı geçme ve otomatik βk
+
+PRESS_LABELS = {"Geçme", "Göbek dış çapı [mm]", "Sürtünme katsayısı μ", "Kaymaya karşı emniyet k", "Göbek akma sınırı [MPa]",
+                "İstenen akma emniyeti", "Rz, mil [µm]", "Rz, göbek [µm]", "Göbek E [GPa]", "Göbek Poisson oranı ν",
+                "Göbek yoğunluğu [kg/m³]", "Göbek ısıl genleşmesi [µm/(m·K)]"}
+KEY_LABELS = {"Form", "p_mil [MPa]", "p_göbek [MPa]", "τ [MPa]"}
+
+
+def choose(at, field, text):
+    widget(at.selectbox, field).set_value(text)
+    return at.run()
+
+
+def test_press_fit_example(at, downloads):
+    at.selectbox(key="example").set_value("siki_gecme").run()
+    assert not at.exception and not at.error and verdict(at) == ["### GENEL SONUÇ: UYGUN"]
+    shown = {m.label: m.value for m in at.metric}
+    assert (shown["d_min (1. aşama)"], shown["En düşük S_yorulma"], shown["Rulmanlar (A / B)"]) == \
+        ("24,87 mm", "3,753", "6306 / 6207")
+    assert "Rulman ve göbek" in [t.label for t in at.sidebar.tabs]
+    assert {"3. aşama: rulman, mil-göbek bağlantısı, montaj", "Malzeme ve pürüzler"} <= {e.label for e in at.expander}
+    parts = next(d.value for d in at.dataframe if "Parça" in d.value.columns)
+    assert parts.values.tolist()[-1] == ["Dişli", "Sıkı geçme", "H7/t6", "S_kayma = 2,48, S_göbek = 1,35, S_mil = 2,33", "sağ",
+                                         "UYGUN"]
+    sections = next(d.value for d in at.dataframe if "βk" in d.value.columns)
+    assert sections["βk"].tolist()[:3] == ["1,66/1,34", "1,62/1,30", "2,17/1,41"]
+    steps = "\n".join(c.value for c in at.code)
+    assert "■ Dişli sıkı geçmesi" in steps and "Seçilen: H7/t6 (S_kayma ≥ k olan en gevşek geçme)" in steps
+    assert widget(at.data_editor, "sections").value["beta_k"].tolist() == ["otomatik"] * 6
+    captions = " ".join(c.value for c in at.caption)
+    assert "Göbek dış çapı: çıkıntılı göbekte göbeğin, düz dişlide diş dibinin çapı. Dökme demir göbekte akma sınırı " \
+        "yerine çekme dayanımını yazın." in captions
+    assert "βk yerine otomatik yazarsanız program DIN 743'e göre hesaplar." in captions and "YAML" not in captions
+    raw = downloads["siki_gecme.yaml"]
+    assert yaml.safe_load(raw) == example("siki_gecme")
+    before = snapshot(at)
+    at.selectbox(key="example").set_value("ornek").run()
+    assert "3. aşama: rulman, mil-göbek bağlantısı, montaj" not in {e.label for e in at.expander}
+    upload(at, raw, "siki_gecme.yaml")
+    assert snapshot(at) == before and not at.error
+
+
+def test_only_the_chosen_joint_is_shown(quick, at):
+    assert [value(at, f"{loc}_joint") for loc in ("gear", "coupling")] == ["Feder", "Feder"]
+    assert widget(at.selectbox, "gear_joint").options == ["Yok", "Feder", "Sıkı geçme"]
+    assert {"Dişli bağlantısı", "Kaplin bağlantısı"} <= set(labels(at)) and not PRESS_LABELS & set(labels(at))
+    choose(at, "gear_joint", "Sıkı geçme")
+    shown = labels(at)
+    assert all(shown.count(label) == 1 for label in PRESS_LABELS | KEY_LABELS)     # federinki kaplinin
+    choose(at, "coupling_joint", "Yok")
+    assert not KEY_LABELS & set(labels(at)) and PRESS_LABELS <= set(labels(at))
+    choose(at, "gear_joint", "Yok")
+    assert not (KEY_LABELS | PRESS_LABELS | {"Göbek genişliği [mm]"}) & set(labels(at))
+
+
+def test_from_key_to_press_fit_and_back(quick, at, downloads):
+    """Yazılanlar bağlantı türü değişince silinmez; kaydedilen dosya aynı sonucu açar."""
+    at.selectbox(key="example").set_value("ara_mil").run()
+    type_in(at, "gear_key_hub_width_mm", "44")
+    keyed = snapshot(at)
+    choose(at, "gear_joint", "Sıkı geçme")
+    assert_only_error(at, "1. dişli sıkı geçmesi, göbek genişliği boş")
+    assert [value(at, f"gear_press_{f}") for f in ("name", "friction", "slip_safety", "fit", "yield_safety")] == \
+        ["1. dişli sıkı geçmesi", "0,12", "2", "Otomatik", "1,2"]
+    for field, text in (("hub_width_mm", "45"), ("hub_outer_mm", "80"), ("slip_safety", "1,5"), ("hub_yield_mpa", "335"),
+                        ("rz_shaft_um", "4")):
+        type_in(at, f"gear_press_{field}", text)
+    assert not at.error and not at.exception
+    fit, = analysis(at).sres.press_fits
+    assert (fit.fit, fit.spec.rz_shaft) == ("H7/t6", pytest.approx(4e-6)) and len(analysis(at).sres.keys) == 1
+    raw, pressed = downloads["ara_mil.yaml"], snapshot(at)
+    assert yaml.safe_load(raw)["press_fits"] == [
+        {"name": "1. dişli sıkı geçmesi", "location": 1, "hub_width_mm": 45, "hub_outer_mm": 80, "friction": 0.12,
+         "slip_safety": 1.5, "hub_yield_mpa": 335, "rz_shaft_um": 4}]
+    choose(at, "gear_joint", "Feder")
+    assert value(at, "gear_key_hub_width_mm") == "44" and snapshot(at) == keyed
+    assert "press_fits" not in yaml.safe_load(downloads["ara_mil.yaml"])
+    choose(at, "gear_joint", "Sıkı geçme")
+    assert value(at, "gear_press_rz_shaft_um") == "4" and snapshot(at) == pressed
+    choose(at, "gear_press_fit", "H7/z6")
+    assert analysis(at).sres.press_fits[0].fit == "H7/z6" and "YETERSİZ" in verdict(at)[0]
+    at.selectbox(key="example").set_value("ornek").run()
+    upload(at, raw)
+    assert snapshot(at) == pressed and value(at, "gear_joint") == "Sıkı geçme"
+
+
+def test_element_type_renames_the_press_fit(quick, at):
+    at.selectbox(key="example").set_value("siki_gecme").run()
+    choose(at, "element1", "Kasnak")
+    assert value(at, "gear_press_name") == "Kasnak sıkı geçmesi" and "Kasnak bağlantısı" in labels(at)
+    choose(at, "element1", "Dişli")
+    assert value(at, "gear_press_name") == "Dişli sıkı geçmesi" and not at.error
+
+
+def test_automatic_notch_factor_in_the_table(quick, at, downloads):
+    at.selectbox(key="example").set_value("tasarim_rijitlik").run()
+    index = next(i for i, s in enumerate(example("tasarim_rijitlik")["fatigue"]["sections"]) if "feder" in s["notch"])
+    edit_table(at, "sections", edited={index: {"beta_k": "Otomatik"}})
+    assert not at.error and analysis(at).fres.sections[index].factors.bending == pytest.approx(2.306, rel=REL)
+    assert yaml.safe_load(downloads["tasarim_rijitlik.yaml"])["fatigue"]["sections"][index]["beta_k"] == "auto"
+    edit_table(at, "sections", edited={index: {"beta_k": "oto"}})
+    assert_only_error(at, f"Kritik kesitler, {index + 1}. satır, βk", "“oto” bir sayı değil")

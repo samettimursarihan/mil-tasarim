@@ -4,6 +4,8 @@ Beklenen değerler programdan bağımsız hesaplanmıştır; bağıl tolerans %0
 """
 import copy
 import math
+import re
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -16,7 +18,7 @@ from shaft_sizing.form_data import change_kinds, form_from_data, form_kinds, for
 from shaft_sizing.input_loader import InputError, parse_input
 from shaft_sizing.models import PressFitInput, ShaftStep
 from shaft_sizing.pipeline import write_pdf
-from shaft_sizing.press_fit import FITS, ShaftMaterial, compliance, hub_growth, select_press_fit, shaft_growth
+from shaft_sizing.press_fit import FIT_TABLE, FITS, ShaftMaterial, compliance, hub_growth, select_press_fit, shaft_growth
 from shaft_sizing.selection_report import failure_reasons, part_rows, print_parts_list, print_selection_report
 from tests.test_centik import checked, lines_of, with_powers
 from tests.test_eleman_girdisi import assert_round_trip, changed
@@ -679,6 +681,16 @@ def test_pdf_tables_and_texts(name, tmp_path):
                  "sıkı geçme dışındaki geçme toleransları incelenmez", "Feder tam torku iletir"):
         assert part in assumptions, part
     assert "V. Temiz, Mil-Göbek Bağlantıları" in sources and "ISO 286" in sources and "DIN 743-2" in sources
+
+
+def test_method_document_has_the_same_table():
+    """docs/yontem.md'deki ISO 286 tablosu programdakiyle aynı olmalı."""
+    text = (Path(__file__).resolve().parent.parent / "docs" / "yontem.md").read_text(encoding="utf-8")
+    rows = re.findall(r"^\| (\d+)–(\d+) \|((?: (?:\d+|–) \|){8})$", text, re.M)
+    shown = [(int(low), int(high), *(None if c.strip() == "–" else int(c) for c in cells.strip("|").split("|")))
+             for low, high, cells in rows]
+    mm, um = (lambda v: round(v * 1e3)), (lambda v: None if v is None else round(v * 1e6))
+    assert shown == [(mm(z.d_low), mm(z.d_high), um(z.it7), um(z.it6), *map(um, z.lower)) for z in FIT_TABLE]
 
 
 # ------------------------------------------------------------------ form
