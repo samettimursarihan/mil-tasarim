@@ -43,7 +43,7 @@ class Analysis:
 
     @cached_property
     def sres(self) -> SelectionResult | None:
-        wanted = self.inp.bearing_design is not None or bool(self.inp.keys)
+        wanted = self.inp.bearing_design is not None or bool(self.inp.keys) or bool(self.inp.press_fits)
         return analyze_selection(self.inp, self.res, self.fres) if self.fres is not None and wanted else None
 
     @cached_property
@@ -76,7 +76,8 @@ class Analysis:
         notices = collect_notices(self.fres, self.sres, self.cad, model.warnings if model is not None else (),
                                   self.stiff.notices if self.stiff is not None else ())
         notes = (bearing_order_note(self.inp), key_torsion_note(self.inp), key_axial_note(self.inp),
-                 self.sres.shoulder_note if self.sres is not None else None)
+                 *((self.sres.shoulder_note, *(p.heat_note for p in self.sres.press_fits))
+                   if self.sres is not None else ()))
         return [Notice(KIND_NOTE, n) for n in notes if n is not None] + notices
 
     def lowest_fatigue(self) -> SectionResult | None:

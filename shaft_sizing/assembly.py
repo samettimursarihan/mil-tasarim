@@ -54,6 +54,14 @@ def fits_in_step(step: ShaftStep, start: float, end: float) -> bool:
     return start >= step.start - GEOM_TOL and end <= step.end + GEOM_TOL
 
 
+def require_hub_in_step(step: ShaftStep, x: float, width: float, label: str, rule: str) -> None:
+    """x'e ortalanmış göbek oturduğu kademeye sığmıyorsa DesignError. rule: mesajın sonundaki kural."""
+    start, end = x - width / 2, x + width / 2
+    if not fits_in_step(step, start, end):
+        raise DesignError(f"{label}: göbek ({mm(start)}–{mm(end)} mm) oturduğu kademeye ({mm(step.start)}–{mm(step.end)} "
+                          f"mm, Ø{num_mm(step.diameter)}) sığmıyor; {rule}.")
+
+
 def mounting_sides(steps: tuple[ShaftStep, ...], seat_index: int) -> tuple[bool, bool]:
     """(soldan takılabilir, sağdan takılabilir).
 

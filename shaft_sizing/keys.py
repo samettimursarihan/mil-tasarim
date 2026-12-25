@@ -4,7 +4,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .assembly import GEOM_TOL, DesignError, fits_in_step, mm, num_mm, seat_step_index, sorted_steps
+from .assembly import (
+    GEOM_TOL,
+    DesignError,
+    fits_in_step,
+    mm,
+    num_mm,
+    require_hub_in_step,
+    seat_step_index,
+    sorted_steps,
+)
 from .models import KeyInput, ShaftStep
 
 STATUS_OK = "UYGUN"
@@ -99,10 +108,7 @@ def select_key(spec: KeyInput, x: float, torque: float, steps: tuple[ShaftStep, 
     seat = sorted_steps(steps)[idx]
     d = seat.diameter
     size = key_size_for(d, label)
-    if not fits_in_step(seat, x - spec.hub_width / 2, x + spec.hub_width / 2):
-        raise DesignError(f"{label}: göbek ({mm(x - spec.hub_width / 2)}–{mm(x + spec.hub_width / 2)} mm) "
-                          f"oturduğu kademeye ({mm(seat.start)}–{mm(seat.end)} mm, Ø{num_mm(d)}) sığmıyor; "
-                          "feder ve göbek aynı kademede kalmalı.")
+    require_hub_in_step(seat, x, spec.hub_width, label, "feder ve göbek aynı kademede kalmalı")
 
     t = abs(torque)
     l_shaft = 2 * t / (d * size.t1 * spec.p_shaft_allow)

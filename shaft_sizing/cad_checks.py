@@ -143,6 +143,7 @@ def collect_notices(fres: FatigueResult | None, sres: SelectionResult | None,
         texts += sres.coverage_warnings if sres is not None else fres.coverage_warnings
     if sres is not None:
         texts += [w for b in sres.bearings for w in b.warnings]
+        texts += [p.heat_warning for p in sres.press_fits if p.heat_warning is not None]
     texts += model_warnings
     notices = [Notice(KIND_WARNING, t) for t in texts] + list(stiffness_notices)
     if cad is not None:

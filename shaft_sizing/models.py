@@ -114,6 +114,9 @@ class BearingDesignInput:
     roller_catalog: tuple[BearingSpec, ...] = ()    # silindirik makaralı rulmanlar
 
 
+_ELEMENT_INDEX = {"gear": 0, "coupling": 1, 1: 0, 2: 1}     # bağlantının yeri → elemanın indeksi
+
+
 @dataclass(frozen=True)
 class KeyInput:
     name: str
@@ -126,7 +129,30 @@ class KeyInput:
 
     @property
     def element_index(self) -> int:
-        return {"gear": 0, "coupling": 1, 1: 0, 2: 1}[self.location]
+        return _ELEMENT_INDEX[self.location]
+
+
+@dataclass(frozen=True)
+class PressFitInput:
+    name: str
+    location: str | int          # KeyInput'taki gibi
+    hub_width: float             # b [m]
+    hub_outer: float             # göbeğin dış çapı D_G [m]
+    friction: float              # μ
+    slip_safety: float           # kaymaya karşı istenen emniyet k
+    hub_yield: float             # göbeğin akma sınırı [Pa]
+    fit: str | None = None       # 'H7/r6' … 'H7/z6'; None: program seçer
+    yield_safety: float = 1.2    # göbekte ve milde istenen akma emniyeti
+    rz_shaft: float = 6.3e-6     # yüzey pürüzlülükleri Rz [m]
+    rz_hub: float = 10e-6
+    hub_e: float = 210e9         # E_G [Pa]
+    hub_poisson: float = 0.3     # ν_G
+    hub_density: float = 7850.0  # ρ_G [kg/m³]
+    hub_expansion: float = 12e-6 # ısıl genleşme α_G [1/K]
+
+    @property
+    def element_index(self) -> int:
+        return _ELEMENT_INDEX[self.location]
 
 
 @dataclass(frozen=True)
@@ -173,6 +199,7 @@ class ShaftInput:
     fatigue: FatigueInput | None = None   # 2. aşama (isteğe bağlı)
     bearing_design: BearingDesignInput | None = None   # 3. aşama (isteğe bağlı)
     keys: tuple[KeyInput, ...] = ()                    # 3. aşama (isteğe bağlı)
+    press_fits: tuple[PressFitInput, ...] = ()         # 3. aşama (isteğe bağlı); bir elemanda ya feder ya sıkı geçme
     cad: CadInput | None = None                        # 4. aşama (isteğe bağlı)
     stiffness: StiffnessInput | None = None            # 5. aşama (isteğe bağlı)
     bearings_swapped: bool = False                     # girdide A yatağı B'nin sağındaydı

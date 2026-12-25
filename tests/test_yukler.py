@@ -51,13 +51,37 @@ def to_elements(data):
     if "stiffness" in data:
         stiffness = data["stiffness"]
         stiffness["masses_kg"] = [stiffness.pop("gear_mass_kg"), stiffness.pop("coupling_mass_kg")]
-    for key in data.get("keys", ()):
+    for key in (*data.get("keys", ()), *data.get("press_fits", ())):
         key["location"] = {"gear": 1, "coupling": 2}[key["location"]]
+    return data
+
+
+def _press_design(name):
+    """'rijitlik-oto': tasarim_rijitlik, bütün βk'ler otomatik; 'rijitlik-sıkı': ayrıca dişlisi sıkı geçmeli (eski biçim);
+    'ara_mil-sıkı': 1. dişlisi sıkı geçmeli ara_mil, bütün βk'ler otomatik."""
+    data = design("ara_mil" if name.startswith("ara_mil") else "tasarim_rijitlik")
+    sections = data["fatigue"]["sections"]
+    for section in sections:
+        section["beta_k"] = "auto"
+    if name == "rijitlik-sıkı":
+        sections[1]["notch"] = "sıkı geçme"
+        data["keys"] = data["keys"][1:]
+        data["press_fits"] = [{"name": "Dişli sıkı geçmesi", "location": "gear", "hub_width_mm": 40, "hub_outer_mm": 60,
+                               "friction": 0.12, "slip_safety": 2, "hub_yield_mpa": 335}]
+    if name == "ara_mil-sıkı":
+        sections[1] |= {"name": "1. dişli sıkı geçmesi", "notch": "sıkı geçme"}
+        sections.insert(2, {"name": "1. dişli göbek kenarı", "x_mm": 82.5, "notch": "sıkı geçme", "beta_k": "auto"})
+        data["keys"] = data["keys"][1:]
+        data["press_fits"] = [{"name": "1. dişli sıkı geçmesi", "location": 1, "hub_width_mm": 45, "hub_outer_mm": 80,
+                               "friction": 0.12, "slip_safety": 1.5, "hub_yield_mpa": 335}]
+        data["cad"] = {"fillets": [{"x_mm": x, "r_mm": r} for x, r in ((15, 1.5), (85, 2), (110, 2), (170, 1.5))]}
     return data
 
 
 def design(name):
     """Örnek dosyalar; 'helis': tasarim_rijitlik'in dişlisi 20° sağ helis; 'zor': eğik açılar ve ek kuvvetler."""
+    if name in ("rijitlik-oto", "rijitlik-sıkı", "ara_mil-sıkı"):
+        return _press_design(name)
     file = {"helis": "tasarim_rijitlik", "zor": "ara_mil"}.get(name, name)
     data = yaml.safe_load((EXAMPLES / f"{file}.yaml").read_text(encoding="utf-8"))
     if name == "helis":
@@ -75,7 +99,7 @@ def design(name):
 
 def with_ratio(data, ratio):
     data = copy.deepcopy(data)
-    if ratio != 1:
+    if ratio != 1 or "torque_ratio" in data["fatigue"]:
         data["fatigue"]["torque_ratio"] = ratio
     return data
 
@@ -535,7 +559,7 @@ def turned(data):
         negate(load, "x_mm", "fz_n", "fa_n")
     for s in data["fatigue"]["steps"]:
         s["start_mm"], s["end_mm"] = -s["end_mm"], -s["start_mm"]
-    for s in data["fatigue"]["sections"]:
+    for s in (*data["fatigue"]["sections"], *data.get("cad", {}).get("fillets", ())):
         negate(s, "x_mm")
     return data
 
@@ -551,6 +575,13 @@ def bearing_values(a):
             for label, b, slope in zip("ab", a.sres.bearings, (a.stiff.slope_a, a.stiff.slope_b))]
 
 
+def press_values(p):
+    """Sıkı geçmenin bütün sayıları: gerekenler ve her geçmenin değerleri."""
+    return [p.force, p.compliance, p.rotation_loss, p.p_required, p.u_required,
+            *(v for c in p.candidates for v in (c.p_min, c.slip_safety, c.p_max, c.hub_safety, c.shaft_safety,
+                                                c.temperature, c.press_force))]
+
+
 def other_values(a):
     r = a.stiff
     values = {"statik": [a.res.torque, a.res.max_moment, a.res.min_diameter, *(c.max_moment for c in a.res.cases),
@@ -558,6 +589,8 @@ def other_values(a):
               "rijitlik": [*(p.value for c in r.cases for p in (*c.y_elements, c.y_span, c.y_max, c.slope_max)),
                            *(c.speed for c in r.critical), r.hand_speed, r.twist_mean, r.twist_worst.rate],
               "feder": [v for k in a.sres.keys for v in (k.length, k.p_shaft, k.p_hub, k.tau)]}
+    for p in a.sres.press_fits:
+        values[f"sıkı geçme, {p.spec.name}"] = press_values(p)
     for s in a.fres.sections:
         g = s.governing.stress
         values[s.section.name] = [s.governing.moment, g.sigma_mean, g.sigma_amplitude, g.safety_fatigue,
@@ -575,7 +608,7 @@ def shoulder_values(a, turn=1):
 
 @pytest.mark.parametrize("free", ["ball", "roller"])
 @pytest.mark.parametrize("ratio", [1, 0, -1, -0.4])
-@pytest.mark.parametrize("name", [*NEW_EXAMPLES, "zor"])
+@pytest.mark.parametrize("name", [*NEW_EXAMPLES, "zor", "siki_gecme"])
 def test_mirror_and_end_to_end_turn(name, ratio, free):
     data = with_ratio(design(name), ratio)
     data["bearings_design"]["free_bearing"] = free
@@ -654,6 +687,7 @@ def numbers(a):
     if a.sres is not None:
         values += [v for b in a.sres.bearings for v in (b.c_required, b.life_hours, b.s0)]
         values += [v for k in a.sres.keys for v in (k.length, k.p_shaft, k.p_hub, k.tau)]
+        values += [v for p in a.sres.press_fits for v in press_values(p)]
     if a.stiff is not None:
         r = a.stiff
         values += [r.y_gear, r.y_coupling, r.y_max.value, r.y_max.x, r.slope_a, r.slope_b, r.slope_max.value,
@@ -661,7 +695,7 @@ def numbers(a):
     return values
 
 
-@pytest.mark.parametrize("name", OLD_EXAMPLES)
+@pytest.mark.parametrize("name", [*OLD_EXAMPLES, "rijitlik-sıkı"])
 def test_old_and_new_format_give_the_same_numbers(name):
     data = design(name)
     old, new = analyze(data), analyze(to_elements(data))
@@ -669,7 +703,7 @@ def test_old_and_new_format_give_the_same_numbers(name):
     assert old.inp.elements == new.inp.elements and old.inp.basic and new.inp.basic
 
 
-@pytest.mark.parametrize("name", ["ara_mil", "helis"])
+@pytest.mark.parametrize("name", ["ara_mil", "helis", "siki_gecme"])
 def test_swapped_bearings_keep_the_locating_position(name):
     data = design(name)
     right = data["bearings"]["b_mm"]

@@ -117,7 +117,7 @@ def one_plane():
 
 
 DRAWN = {
-    **{name: lambda name=name: design(name) for name in (*OLD_EXAMPLES, *NEW_EXAMPLES)},
+    **{name: lambda name=name: design(name) for name in (*OLD_EXAMPLES, *NEW_EXAMPLES, "siki_gecme", "ara_mil-sıkı")},
     "ara_mil, x = 70": lambda: with_load("ara_mil", 70, "Volan ağırlığı"),
     "ara_mil, x = 205": lambda: with_load("ara_mil", 205, "Uç"),
     "kasnak_disli, x = 100": lambda: with_load("kasnak_disli", 100, "Volan ağırlığı"),
@@ -153,7 +153,7 @@ def test_labels_do_not_overlap(name):
 
 
 @pytest.mark.parametrize("ratio", [1, -1])
-@pytest.mark.parametrize("name", [*NEW_EXAMPLES, "helis", "zor"])
+@pytest.mark.parametrize("name", [*NEW_EXAMPLES, "helis", "zor", "siki_gecme", "ara_mil-sıkı"])
 def test_largest_moment_label_stays_below_the_legend(name, ratio):
     a = run(name, ratio)
     fig = build_diagram_figure(a.inp, a.res)
@@ -213,7 +213,8 @@ def pages(name, ratio, folder):
     return result
 
 
-PDF_DESIGNS = [*((name, 1) for name in (*OLD_EXAMPLES, *NEW_EXAMPLES)), ("ara_mil", -1)]
+PDF_DESIGNS = [*((name, 1) for name in (*OLD_EXAMPLES, *NEW_EXAMPLES)), ("ara_mil", -1),
+               ("siki_gecme", 1), ("siki_gecme", 0), ("siki_gecme", -1), ("ara_mil-sıkı", 1)]
 
 
 @pytest.fixture(scope="module")

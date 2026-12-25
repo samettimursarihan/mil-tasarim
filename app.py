@@ -238,6 +238,44 @@ def render_element(f: Form, slot: int, kind: str, name: str) -> None:
         st.caption(BELT_HELP)
 
 
+def render_joint(f: Form, loc: str, name: str) -> None:
+    """Elemanın mile bağlantısı: yalnız seçilenin alanları görünür, öbürünün yazılanları saklanır."""
+    f.select(st, f"{loc}_joint", f"{name} bağlantısı", list(fd.JOINT_CHOICES))
+    joint = f.values[f"{loc}_joint"]
+    for kind, fields in ((fd.KEY_JOINT, fd.key_fields(loc)), (fd.PRESS_JOINT, fd.press_fields(loc))):
+        if joint != kind:
+            for field in fields:
+                f.keep_last(field)
+    if joint == fd.KEY_JOINT:
+        a, b = st.columns(2)
+        f.text(a, f"{loc}_key_name", "Ad")
+        f.select(b, f"{loc}_key_form", "Form", list(fd.KEY_FORMS))
+        f.number(a, f"{loc}_key_hub_width_mm", "Göbek genişliği [mm]")
+        f.number(b, f"{loc}_key_p_shaft_allow_mpa", "p_mil [MPa]")
+        f.number(a, f"{loc}_key_p_hub_allow_mpa", "p_göbek [MPa]")
+        f.number(b, f"{loc}_key_tau_allow_mpa", "τ [MPa]")
+    elif joint == fd.PRESS_JOINT:
+        a, b = st.columns(2)
+        f.text(a, f"{loc}_press_name", "Ad")
+        f.select(b, f"{loc}_press_fit", "Geçme", list(fd.FIT_CHOICES))
+        f.number(a, f"{loc}_press_hub_width_mm", "Göbek genişliği [mm]")
+        f.number(b, f"{loc}_press_hub_outer_mm", "Göbek dış çapı [mm]")
+        f.number(a, f"{loc}_press_friction", "Sürtünme katsayısı μ")
+        f.number(b, f"{loc}_press_slip_safety", "Kaymaya karşı emniyet k")
+        f.number(a, f"{loc}_press_hub_yield_mpa", "Göbek akma sınırı [MPa]")
+        st.caption("Göbek dış çapı: çıkıntılı göbekte göbeğin, düz dişlide diş dibinin çapı. Dökme demir göbekte akma "
+                   "sınırı yerine çekme dayanımını yazın.")
+        with st.expander("Malzeme ve pürüzler"):
+            a, b = st.columns(2)
+            f.number(a, f"{loc}_press_yield_safety", "İstenen akma emniyeti")
+            f.number(b, f"{loc}_press_hub_e_gpa", "Göbek E [GPa]")
+            f.number(a, f"{loc}_press_rz_shaft_um", "Rz, mil [µm]")
+            f.number(b, f"{loc}_press_rz_hub_um", "Rz, göbek [µm]")
+            f.number(a, f"{loc}_press_hub_poisson", "Göbek Poisson oranı ν")
+            f.number(b, f"{loc}_press_hub_density_kg_m3", "Göbek yoğunluğu [kg/m³]")
+            f.number(a, f"{loc}_press_hub_expansion_um_m_k", "Göbek ısıl genleşmesi [µm/(m·K)]")
+
+
 def render_loads(f: Form, names: tuple[str, str], kinds: tuple[str, str]) -> None:
     a, b = st.columns(2)
     f.number(a, "power_kw", "Güç [kW]")
@@ -266,7 +304,7 @@ def render_form() -> dict[str, Any]:
     f = Form(STATE.form, STATE.rev)
     kinds = fd.form_kinds(STATE.form)       # tür değişirse main formu yeni alanlarla yeniden çizer
     names = names_for_kinds(kinds)
-    tabs = st.tabs(["Yük ve konumlar", "Malzeme ve yüzey", "Kademeler", "Kritik kesitler", "Rulman ve feder",
+    tabs = st.tabs(["Yük ve konumlar", "Malzeme ve yüzey", "Kademeler", "Kritik kesitler", "Rulman ve göbek",
                     "Yuvarlatma ve rapor", "Rijitlik"])
 
     with tabs[0]:
@@ -305,15 +343,8 @@ def render_form() -> dict[str, Any]:
         f.number(st, "life_hours", "Hedef ömür Lh [saat]", not on_b)
         f.select(st, "free_bearing", "Serbest yatağın rulmanı", list(fd.FREE_BEARING_CHOICES), not on_b)
         st.caption("Serbest yatak yalnız radyal kuvvet taşır. NU tipinde mil ısınıp uzadıkça rulmanın içinde kayar.")
-        for loc, title in fd.key_titles(names).items():
-            on_k = f.toggle(st, f"{loc}_key_on", title)
-            a, b = st.columns(2)
-            f.text(a, f"{loc}_key_name", "Ad", not on_k)
-            f.select(b, f"{loc}_key_form", "Form", list(fd.KEY_FORMS), not on_k)
-            f.number(a, f"{loc}_key_hub_width_mm", "Göbek genişliği [mm]", not on_k)
-            f.number(b, f"{loc}_key_p_shaft_allow_mpa", "p_mil [MPa]", not on_k)
-            f.number(a, f"{loc}_key_p_hub_allow_mpa", "p_göbek [MPa]", not on_k)
-            f.number(b, f"{loc}_key_tau_allow_mpa", "τ [MPa]", not on_k)
+        for loc, name in zip(fd.KEY_LOCATIONS, names):
+            render_joint(f, loc, name)
 
     with tabs[5]:
         f.text(st, "author", "Hazırlayan")
@@ -538,7 +569,7 @@ def render_tabs(result: dict[str, Any], model) -> None:
             with st.expander("2. aşama: yorulma"):
                 st.code(report_text(print_fatigue_report, a.inp, a.fres, details_only=True), language=None)
         if a.sres is not None:
-            with st.expander("3. aşama: rulman, feder, montaj"):
+            with st.expander(f"3. aşama: rulman, {'mil-göbek bağlantısı' if a.sres.press_fits else 'feder'}, montaj"):
                 st.code(report_text(print_selection_report, a.inp, a.sres, details_only=True), language=None)
         if (a.cad is not None and a.cad.fillets) or model is not None:
             with st.expander("4. aşama: mil geometrisi"):
@@ -553,7 +584,7 @@ def render_tabs(result: dict[str, Any], model) -> None:
         if rows:
             st.dataframe(pd.DataFrame(rows, columns=list(PART_COLUMNS)), hide_index=True)
         else:
-            st.info("Parça listesi için rulman ya da feder seçimini açın.")
+            st.info("Parça listesi için rulman seçimini açın ya da bir elemanın bağlantısını seçin.")
 
     if a.stiff is not None:
         with tabs["Rijitlik"]:

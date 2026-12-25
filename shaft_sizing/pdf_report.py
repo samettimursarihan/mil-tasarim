@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 import textwrap
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -52,7 +53,7 @@ from .fatigue_report import (
     torsion_note,
 )
 from .fatigue_tables import SURFACE_NAMES
-from .models import ShaftInput, ShaftResult
+from .models import PressFitInput, ShaftInput, ShaftResult
 from .notch import KIND_STEP
 from .report import (
     FORCE_COLUMNS,
@@ -103,6 +104,8 @@ AXIAL_SOURCE = ("Bileşik yükte X, Y ve e: V. Temiz, Rulmanlı Yataklar (normal
                 "SKF kataloğu.")
 ROLLER_SOURCE = ("Silindirik makaralı rulmanlar: SKF kataloğu (paketteki kataloğun yük sayıları, gerekli en küçük yük, NU 2 "
                  "ve 3 serilerinin kaldırdığı eğim); ömür üssü ve s0 sınırı: V. Temiz, Rulmanlı Yataklar.")
+PRESS_SOURCE = ("Sıkı geçme: V. Temiz, Mil-Göbek Bağlantıları; tolerans ve sapmalar ISO 286; ısıtma sıcaklığının sınırları "
+                "DIN 7190.")
 CONSTANT_LOAD = "Dış yükler zamanla değişmez; dönen milde eğilme gerilmesi tam değişken olur."
 VARIABLE_LOAD = ("Kuvvet ve momentler iletilen en büyük torkla hesaplanır; dönen milde eğilme gerilmesi tam "
                  "değişken olur.")
@@ -135,6 +138,11 @@ STAGE3_ASSUMPTIONS = (
     "Rulman ve göbekler elemanın konumuna ortalanır.",
     "Feder tam torku iletir; yük yan yüzeylere düzgün yayılır.",
     "Montaj kontrolü yalnızca kademe çaplarına bakar; geçme toleransları incelenmez.",
+)
+PRESS_ASSUMPTIONS = (
+    "Sıkı geçmede mil dolu, göbek verilen dış çapta (D_G) düz halkadır; gerilmeler elastiktir.",
+    "Radyal kuvvetin ve devrilme momentinin sıkı geçmedeki yüzey basıncına etkisi hesaba katılmaz.",
+    "Sıkı geçmede mil ve göbek aynı sıcaklıktadır; farklı malzemelerde sıcaklığın sıkılığa etkisi hesaplanmaz.",
 )
 ROLLER_ASSUMPTION = ("NU tipi rulman eksenel kuvvet taşımaz; mil uzayınca içinde kayar. Bu yüzden iki bileziği de eksenel "
                      "yönde tutulmalıdır.")
@@ -207,7 +215,15 @@ def _has_roller(d: ReportData) -> bool:
 
 
 def _stage3_assumptions(d: ReportData) -> list[str]:
-    return _bearing_assumptions(d) + ([ROLLER_ASSUMPTION] if _has_roller(d) else [])
+    items = _bearing_assumptions(d) + ([ROLLER_ASSUMPTION] if _has_roller(d) else [])
+    if not d.inp.press_fits:
+        return items
+    *_, key, mounting = STAGE3_ASSUMPTIONS
+    items.remove(mounting)
+    if not d.inp.keys:
+        items.remove(key)
+    return [*items, "Montaj kontrolü yalnızca kademe çaplarına bakar; sıkı geçme dışındaki geçme toleransları incelenmez.",
+            *PRESS_ASSUMPTIONS]
 
 
 def _bearing_assumptions(d: ReportData) -> list[str]:
@@ -389,6 +405,24 @@ def _element_rows(inp: ShaftInput) -> list[list[str]]:
     return rows
 
 
+def _press_rows(inp: ShaftInput) -> list[tuple[str, Callable[[PressFitInput], str]]]:
+    """Sıkı geçme girdileri: (büyüklük, değerin yazılışı); isteğe bağlı değerler dahil."""
+    return [
+        ("Yer", lambda p: element_names(inp)[p.element_index]),
+        ("Göbek genişliği b", lambda p: f"{num_mm(p.hub_width)} mm"),
+        ("Göbek dış çapı D_G", lambda p: f"{num_mm(p.hub_outer)} mm"),
+        ("Sürtünme katsayısı μ", lambda p: num(p.friction)),
+        ("Kaymaya karşı emniyet k", lambda p: num(p.slip_safety)),
+        ("Göbek akma sınırı", lambda p: f"{num(p.hub_yield * MPA)} MPa"),
+        ("Geçme", lambda p: p.fit or "otomatik"),
+        ("İstenen akma emniyeti", lambda p: num(p.yield_safety)),
+        ("Rz mil / göbek", lambda p: f"{num(p.rz_shaft * 1e6)} / {num(p.rz_hub * 1e6)} µm"),
+        ("Göbek E / ν", lambda p: f"{num(p.hub_e / 1e9)} GPa / {num(p.hub_poisson)}"),
+        ("Göbek yoğunluğu", lambda p: f"{num(p.hub_density)} kg/m³"),
+        ("Göbek ısıl genleşmesi", lambda p: f"{num(p.hub_expansion * 1e6)} µm/(m·K)"),
+    ]
+
+
 def _inputs(d: ReportData) -> list:
     inp = d.inp
     rows = [
@@ -439,6 +473,11 @@ def _inputs(d: ReportData) -> list:
             [[k.name, element_names(inp)[k.element_index], num_mm(k.hub_width), k.form, fmt(k.p_shaft_allow * MPA, 0),
               fmt(k.p_hub_allow * MPA, 0), fmt(k.tau_allow * MPA, 0)] for k in inp.keys],
             [3, 1.5, 1.5, 1, 1.7, 1.9, 1.3]))
+    if inp.press_fits:
+        flow += _headed_table([Paragraph("Sıkı geçmeler", H2)], _table(
+            ["Büyüklük", *(p.name for p in inp.press_fits)],
+            [[name, *(value(p) for p in inp.press_fits)] for name, value in _press_rows(inp)],
+            [1.6] + [1.4] * len(inp.press_fits)))
     if inp.cad is not None and inp.cad.fillets:
         flow += _headed_table([Paragraph("Yuvarlatmalar", H2)], _table(
             ["x [mm]", "r [mm]"], [[num_mm(f.x), num_mm(f.radius)] for f in inp.cad.fillets], [1, 1]))
@@ -652,6 +691,8 @@ def _assumptions_and_sources(d: ReportData) -> list:
         sources = (*sources, AXIAL_SOURCE)
     if _has_roller(d):
         sources = (*sources, ROLLER_SOURCE)
+    if d.inp.press_fits:
+        sources = (*sources, PRESS_SOURCE)
     flow += [*_section("G. Kaynaklar"), *_bullets(sources)]
     return flow
 

@@ -1,4 +1,4 @@
-"""3. aşama terminal raporu: rulmanlar, federler, montaj, çakışma, omuzlar, parça listesi, genel sonuç."""
+"""3. aşama terminal raporu: rulmanlar, mil-göbek bağlantıları, montaj, çakışma, omuzlar, parça listesi, genel sonuç."""
 
 from __future__ import annotations
 
@@ -17,16 +17,18 @@ from .bearings import (
     EquivalentLoad,
 )
 from .elements import axial_text
-from .fatigue import STATUS_FAIL, FatigueResult
+from .fatigue import STATUS_FAIL, FatigueResult, axial_stress, bending_stress, torsion_equivalent_stress
 from .fatigue_report import fmt_safety
 from .input_loader import DEFAULT_CATALOG
 from .keys import KeyResult
 from .models import ShaftInput
+from .press_fit import FitCandidate, PressFitResult
 from .report import case_note, fmt, key_axial_note, key_torsion_note, num, ratio_name
-from .selection import SelectionResult
-from .stiffness import StiffnessResult
+from .selection import CarriedAxial, SelectionResult
+from .stiffness import StiffnessResult, sci
 
 MM = 1e3
+UM = 1e6
 MPA = 1e-6
 LIFE_ROOTS = {"ball": "^(1/3)", "roller": "^(3/10)"}      # C_gerekli = P·L^(1/p)
 LIFE_POWERS = {"ball": "³", "roller": "^(10/3)"}          # L = (C/P)^p
@@ -188,6 +190,123 @@ def _print_key(out, k: KeyResult) -> None:
     out(f"  Sonuç: {k.status}{tail}")
 
 
+def _fit_limits(c: FitCandidate) -> str:
+    return f"{fmt(c.u_min * UM, 0)}…{fmt(c.u_max * UM, 0)}"
+
+
+def _missing(p: PressFitResult, c: FitCandidate) -> str:
+    """Geçmenin yetmediği emniyetler: 'kayma', 'göbek, mil'."""
+    s = p.spec
+    found = [name for name, value, limit in (("kayma", c.slip_safety, s.slip_safety), ("göbek", c.hub_safety, s.yield_safety),
+                                             ("mil", c.shaft_safety, s.yield_safety)) if value < limit * (1 - 1e-12)]
+    return ", ".join(found) or "–"
+
+
+def _print_rotation(out, p: PressFitResult) -> None:
+    s, w = p.spec, fmt(p.omega, 3)
+    a, c = fmt(p.diameter / 2, 5), fmt(s.hub_outer / 2, 5)
+    nu, nu_m = num(s.hub_poisson), "0,3"
+    out(f"  Dönme kaybı (ω = {w} rad/s, a = d/2, c = D_G/2; metre ve pascal ile):")
+    out("    u_G = ρ_G·ω²·a·[(1 − ν_G)·a² + (3 + ν_G)·c²]/(4·E_G)")
+    out(f"        = {num(s.hub_density)}·{w}²·{a}·[(1 − {nu})·{a}² + (3 + {nu})·{c}²]/(4·{num(s.hub_e / 1e9)}·10⁹) = "
+        f"{sci(p.hub_growth)} m")
+    out("    u_M = ρ_M·ω²·a³·(1 − ν_M)/(4·E_M)")
+    out(f"        = {num(p.shaft.density)}·{w}²·{a}³·(1 − {nu_m})/(4·{num(p.shaft.e_modulus / 1e9)}·10⁹) = "
+        f"{sci(p.shaft_growth)} m")
+    out(f"    ΔU_ω = 2·(u_G − u_M) = 2·({sci(p.hub_growth)} − {sci(p.shaft_growth)}) = {fmt(p.rotation_loss * UM, 4)} µm")
+
+
+def _print_fit_table(out, p: PressFitResult) -> None:
+    z = p.zone
+    out(f"  Geçmeler ({num_mm(z.d_low)} < d ≤ {num_mm(z.d_high)} mm; U [µm], p [MPa], t [°C], F_pres [kN]):")
+    out(f"    {'Geçme':<6} {'U_min…U_maks':>12} {'p_min':>8} {'S_kayma':>8} {'p_maks':>8} {'S_göbek':>8} {'S_mil':>8} "
+        f"{'t':>6} {'F_pres':>8}  Yetmeyen")
+    for c in p.candidates:
+        out(f"    {c.name:<6} {_fit_limits(c):>12} {fmt(c.p_min * MPA):>8} {fmt_safety(c.slip_safety):>8} "
+            f"{fmt(c.p_max * MPA):>8} {fmt_safety(c.hub_safety):>8} {fmt_safety(c.shaft_safety):>8} "
+            f"{fmt(c.temperature, 0):>6} {fmt(c.press_force / 1e3):>8}  {_missing(p, c)}")
+
+
+def _print_chosen(out, p: PressFitResult, c: FitCandidate) -> None:
+    s, z = p.spec, p.zone
+    d, b, q, k = num_mm(p.diameter), num_mm(s.hub_width), fmt(p.diameter / s.hub_outer, 4), sci(p.compliance * 1e6, 4)
+    lost, mu = fmt(p.roughness_loss * UM), num(s.friction)
+    why = "elle seçildi" if s.fit is not None else "S_kayma ≥ k olan en gevşek geçme"
+    out(f"  Seçilen: {c.name} ({why})")
+    ei, it7, it6 = (fmt(v * UM, 0) for v in (c.lower, z.it7, z.it6))
+    u_min, u_max = fmt(c.u_min * UM, 0), fmt(c.u_max * UM, 0)
+    out(f"    U_min = ei − IT7 = {ei} − {it7} = {u_min} µm, U_maks = ei + IT6 = {ei} + {it6} = {u_max} µm")
+    remains = f"{u_min} − {lost} − {fmt(p.rotation_loss * UM, 4)}"
+    out(f"    Z_min = U_min − G − ΔU_ω = {f'max(0; {remains})' if not c.z_min else remains} = {fmt(c.z_min * UM, 3)} µm")
+    out(f"    p_min = Z_min/(d·K) = {fmt(c.z_min * MM, 6)}/({d}·{k}) = {fmt(c.p_min * MPA)} MPa")
+    out(f"    S_kayma = π·d·b·μ·p_min/F = π·{d}·{b}·{mu}·{fmt(c.p_min * MPA)}/{fmt(p.force)} = {fmt_safety(c.slip_safety)}")
+    remains = f"{u_max} − {lost}"
+    out(f"    Z_maks = U_maks − G = {f'max(0; {remains})' if not c.z_max else remains} = {fmt(c.z_max * UM, 3)} µm "
+        "(mil dururken, dönme kaybı yok)")
+    out(f"    p_maks = Z_maks/(d·K) = {fmt(c.z_max * MM, 6)}/({d}·{k}) = {fmt(c.p_max * MPA)} MPa")
+    if not c.p_max:
+        out("    p_maks = 0 → göbekte ve milde geçmeden gelen gerilme yok.")
+    else:
+        out("    σ_göbek = p_maks·√(3 + Q⁴)/(1 − Q²)")
+        out(f"            = {fmt(c.p_max * MPA)}·√(3 + {q}⁴)/(1 − {q}²) = {fmt(c.hub_stress * MPA)} MPa")
+        out(f"    S_göbek = Re_göbek/σ_göbek = {num(s.hub_yield * MPA)}/{fmt(c.hub_stress * MPA)} = {fmt_safety(c.hub_safety)}")
+    if (load := c.shaft_load) is not None and c.shaft_stress:
+        v, when = load.case, "tam torkta" if load.case.ratio == 1 else f"{ratio_name(load.case.ratio)} iken"
+        s_e, s_c = fmt(bending_stress(v.moment, p.diameter) * MPA), fmt(axial_stress(v.axial, p.diameter) * MPA)
+        tau = fmt(torsion_equivalent_stress(v.torque, p.diameter) / math.sqrt(3.0) * MPA)
+        out(f"    Milde en elverişsiz yer: {load.place}, x = {fmt(load.x * MM, 1)} mm, {when}")
+        out(f"      σ_e = {s_e} MPa, σ_ç = {s_c} MPa, τ = {tau} MPa (d = {d} mm)")
+        out("    σ_mil = √((σ_e + |σ_ç| + p_maks)² + 3τ²)")
+        out(f"          = √(({s_e} + {s_c} + {fmt(c.p_max * MPA)})² + 3·{tau}²) = {fmt(c.shaft_stress * MPA)} MPa")
+        out(f"    S_mil = Re/σ_mil = {num(p.shaft.yield_strength * MPA)}/{fmt(c.shaft_stress * MPA)} = "
+            f"{fmt_safety(c.shaft_safety)}")
+    out("  Montaj:")
+    out(f"    Göbek sıcaklığı t = 20 + (U_maks + d/1000)/(α_G·d) = 20 + ({fmt(c.u_max * MM, 3)} + {d}/1000)/"
+        f"({num(s.hub_expansion * 1e6)}·10⁻⁶·{d}) = {fmt(c.temperature, 1)} °C")
+    out(f"    Presleme kuvveti F_pres = π·d·b·μ·p_maks = π·{d}·{b}·{mu}·{fmt(c.p_max * MPA)} = {fmt(c.press_force, 0)} N "
+        f"= {fmt(c.press_force / 1e3)} kN")
+
+
+def _print_press_fit(out, p: PressFitResult, mount: str | None) -> None:
+    s = p.spec
+    d, b = num_mm(p.diameter), num_mm(s.hub_width)
+    q = fmt(p.diameter / s.hub_outer, 4)
+    out("")
+    out(f"■ {s.name} – {p.element.lower()}, x = {fmt(p.x * MM, 1)} mm, d = {d} mm, göbek {b} mm "
+        f"({fmt(p.hub_start * MM, 1)}…{fmt(p.hub_end * MM, 1)} mm), D_G = {num_mm(s.hub_outer)} mm")
+    out(f"  μ = {num(s.friction)}, istenen: S_kayma ≥ k = {num(s.slip_safety)}, S_göbek ve S_mil ≥ {num(s.yield_safety)}")
+    out("  F = √((2T/d)² + Fa²)")
+    out(f"    = √((2·{fmt(p.torque, 3)}/{fmt(p.diameter, 4)})² + {fmt(p.axial)}²) = {fmt(p.force)} N")
+    e_g, e_m = num(s.hub_e * MPA), num(p.shaft.e_modulus * MPA)
+    out(f"  Q = d/D_G = {d}/{num_mm(s.hub_outer)} = {q}")
+    out("  K = (1/E_G)·[(1 + Q²)/(1 − Q²) + ν_G] + (1/E_M)·(1 − ν_M)")
+    out(f"    = (1/{e_g})·[(1 + {q}²)/(1 − {q}²) + {num(s.hub_poisson)}] + (1/{e_m})·(1 − 0,3) = "
+        f"{sci(p.compliance * 1e6, 4)} 1/MPa")
+    out(f"  Pürüz kaybı G = 0,8·(Rz_mil + Rz_göbek) = 0,8·({num(s.rz_shaft * UM)} + {num(s.rz_hub * UM)}) = "
+        f"{fmt(p.roughness_loss * UM)} µm")
+    _print_rotation(out, p)
+    out("  Gereken:")
+    out(f"    p_ger = k·F/(π·d·b·μ) = {num(s.slip_safety)}·{fmt(p.force)}/(π·{d}·{b}·{num(s.friction)}) = "
+        f"{fmt(p.p_required * MPA, 3)} MPa")
+    out(f"    Z_ger = p_ger·d·K = {fmt(p.p_required * MPA, 3)}·{d}·{sci(p.compliance * 1e6, 4)} = {fmt(p.z_required * MM, 6)} mm = "
+        f"{fmt(p.z_required * UM, 3)} µm")
+    out(f"    U_ger = Z_ger + G + ΔU_ω = {fmt(p.z_required * UM, 3)} + {fmt(p.roughness_loss * UM)} + "
+        f"{fmt(p.rotation_loss * UM, 4)} = {fmt(p.u_required * UM, 3)} µm")
+    _print_fit_table(out, p)
+    if p.chosen is None:
+        out(f"  Seçim yok → {p.status}: {'; '.join(p.reasons)}")
+        return
+    _print_chosen(out, p, p.chosen)
+    out(f"    Takılacağı uç: {mount or 'monte edilemez'}")
+    tail = f" ({'; '.join(p.reasons)})" if p.reasons else ""
+    out(f"  Sonuç: {p.status}{tail}")
+
+
+def _carried_text(c: CarriedAxial) -> str:
+    return (f"{c.label}: {fmt(c.force)} N {axial_text(c.direction)}{case_note(c.ratio)} → sıkı geçme taşır, kayma "
+            "hesabına katıldı.")
+
+
 def _support_text(s: AxialSupport) -> str:
     face = "sağ" if s.side > 0 else "sol"
     if s.has_shoulder:
@@ -208,7 +327,7 @@ def print_selection_report(inp: ShaftInput, sres: SelectionResult, out: Callable
     speed_rpm = inp.omega * 60.0 / (2.0 * math.pi)
     out("")
     out("=" * 64)
-    out("3. AŞAMA – RULMAN VE FEDER SEÇİMİ")
+    out(f"3. AŞAMA – RULMAN VE {'MİL-GÖBEK BAĞLANTISI' if sres.press_fits else 'FEDER'} SEÇİMİ")
     out("=" * 64)
 
     if sres.bearings:
@@ -226,14 +345,16 @@ def print_selection_report(inp: ShaftInput, sres: SelectionResult, out: Callable
         for b in sres.bearings:
             _print_bearing(out, b, speed_rpm, bd.life_hours, sres.mount_side(f"Yatak {b.label}"))
 
-    if sres.keys:
-        _heading(out, "2. Federler")
+    if sres.keys or sres.press_fits:
+        _heading(out, "2. Mil-göbek bağlantıları" if sres.press_fits else "2. Federler")
         if (note := key_torsion_note(inp)) is not None:
             out(f"Not: {note}")
         if (note := key_axial_note(inp)) is not None:
             out(f"Not: {note}")
         for k in sres.keys:
             _print_key(out, k)
+        for p in sres.press_fits:
+            _print_press_fit(out, p, sres.mount_side(p.element))
 
     _heading(out, "3. Montaj kontrolü")
     out("Koşul: oturma kademesinden mil ucuna kadar o taraftaki hiçbir kademe çapı oturma çapından büyük olmamalı.")
@@ -253,9 +374,11 @@ def print_selection_report(inp: ShaftInput, sres: SelectionResult, out: Callable
     else:
         out("  Çakışma yok.")
 
-    if sres.supports:
+    if sres.supports or sres.carried:
         _heading(out, "5. Eksenel kuvvetin dayandığı yüzeyler")
         out("Boşluk varsa araya burç konur ya da kademe sınırı kaydırılır.")
+        for c in sres.carried:
+            out(f"  {_carried_text(c)}")
         for s in sres.supports:
             out(f"  {_support_text(s)}")
         if sres.shoulder_note is not None:
@@ -263,7 +386,7 @@ def print_selection_report(inp: ShaftInput, sres: SelectionResult, out: Callable
 
     if details_only:
         return
-    _heading(out, f"{6 if sres.supports else 5}. Parça listesi")
+    _heading(out, f"{6 if sres.supports or sres.carried else 5}. Parça listesi")
     print_parts_list(sres, out)
 
     if sres.coverage_warnings:
@@ -302,6 +425,19 @@ def print_parts_list(sres: SelectionResult, out: Callable[[str], None] = print) 
                 f"τ={fmt(k.tau * MPA, 1)} MPa")
         out(f"{element:<14} {'Feder ' + k.spec.form:<10} {size:<12} {vals:<44} {mount:<15} "
             f"{sres.part_status(k)}")
+    for p in sres.press_fits:
+        mount = sres.mount_side(p.element) or "monte edilemez"
+        vals = "; ".join(p.reasons)[:44] if p.chosen is None else \
+            ", ".join(f"{name}={value}" for name, value in _press_values(p.chosen))
+        out(f"{p.element:<14} {PRESS_PART:<10} {p.fit or '–':<12} {vals:<44} {mount:<15} {sres.part_status(p)}")
+
+
+PRESS_PART = "Sıkı geçme"
+
+
+def _press_values(c: FitCandidate) -> list[tuple[str, str]]:
+    return [("S_kayma", fmt_safety(c.slip_safety, 2)), ("S_göbek", fmt_safety(c.hub_safety, 2)),
+            ("S_mil", fmt_safety(c.shaft_safety, 2))]
 
 
 PART_COLUMNS = ("Konum", "Parça", "Ölçü [mm]", "Değerler", "Montaj", "Durum")
@@ -329,6 +465,11 @@ def part_rows(sres: SelectionResult) -> list[list[str]]:
                      f"{num_mm(k.size.b)}×{num_mm(k.size.h)}×{num_mm(k.length)}",
                      f"p_mil = {fmt(k.p_shaft * MPA, 1)}, p_göbek = {fmt(k.p_hub * MPA, 1)}, "
                      f"τ = {fmt(k.tau * MPA, 1)} MPa", mount, sres.part_status(k)])
+    for p in sres.press_fits:
+        values = "; ".join(p.reasons) if p.chosen is None else \
+            ", ".join(f"{name} = {value}" for name, value in _press_values(p.chosen))
+        rows.append([p.element, PRESS_PART, p.fit or "–", values, sres.mount_side(p.element) or "monte edilemez",
+                     sres.part_status(p)])
     return rows
 
 
@@ -343,7 +484,8 @@ def failure_reasons(fres: FatigueResult | None, sres: SelectionResult | None,
                                f"{num_mm(s.diameter)} mm, gerekli çap {fmt(s.required_diameter * MM)} mm")
     if sres is not None:
         reasons += [f"Yatak {b.label}: {'; '.join(b.reasons)}" for b in sres.bearings if b.status == STATUS_FAIL]
-        reasons += [f"{k.spec.name}: {'; '.join(k.reasons)}" for k in sres.keys if k.status == STATUS_FAIL]
+        reasons += [f"{c.spec.name}: {'; '.join(c.reasons)}" for c in (*sres.keys, *sres.press_fits)
+                    if c.status == STATUS_FAIL]
         reasons += [f"{m.label}: monte edilemez" for m in sres.mounting if m.status == STATUS_FAIL]
         reasons += [f"{a.label} ile {b.label} çakışıyor" for a, b in sres.collisions]
     if stiff is not None:

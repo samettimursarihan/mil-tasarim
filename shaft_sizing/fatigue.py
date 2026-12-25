@@ -12,7 +12,17 @@ from .calculations import axial_at, axial_loads, moment_at, torque_at, worst
 from .elements import element_names
 from .fatigue_tables import TableValue, size_factor, surface_factor
 from .models import FatigueMaterial, LoadCase, NotchSection, ShaftInput, ShaftResult, ShaftStep
-from .notch import KIND_STEP, MAX_D_RATIO, MIN_R_T, NotchFactors, step_factors, strength_factors
+from .notch import (
+    KIND_KEYWAY,
+    KIND_PRESS,
+    KIND_STEP,
+    MAX_D_RATIO,
+    MIN_R_T,
+    NotchFactors,
+    normalize_notch,
+    step_factors,
+    strength_factors,
+)
 
 TAN36 = math.tan(math.radians(36.0))
 ZERO_REL_TOL = 1e-9          # |M| < 1e-9·M_max → M = 0, |T| < 1e-9·T → T = 0
@@ -385,6 +395,23 @@ def _notch_warnings(name: str, factors: NotchFactors | None) -> list[str]:
             for text in texts]
 
 
+def connection_warnings(inp: ShaftInput) -> list[str]:
+    """Kesitin çentik türü, aynı yerdeki mil-göbek bağlantısına uymuyorsa uyarı."""
+    names = element_names(inp)
+    texts = []
+    for connections, wrong, right, how in ((inp.press_fits, KIND_KEYWAY, KIND_PRESS, "sıkı geçmeyle"),
+                                           (inp.keys, KIND_PRESS, KIND_KEYWAY, "federle")):
+        for spec in connections:
+            x = inp.elements[spec.element_index].x
+            for s in inp.fatigue.sections:
+                known = s.auto or wrong == KIND_KEYWAY      # federli elemanda serbest metne bakılmaz
+                if abs(s.x - x) <= POSITION_TOL and known and normalize_notch(s.notch) == wrong:
+                    fix = "çentik türünü" if s.auto else "çentik türünü ve βk'yi"
+                    texts.append(f"{s.name}: çentik türü {wrong}, ama {names[spec.element_index].lower()} mile {how} "
+                                 f"bağlanıyor; {fix} {right} için düzeltin.")
+    return texts
+
+
 def analyze_section(inp: ShaftInput, res: ShaftResult, section: NotchSection, b1: float) -> SectionResult:
     fat = inp.fatigue
     assert fat is not None
@@ -445,6 +472,7 @@ def analyze_fatigue(inp: ShaftInput, res: ShaftResult) -> FatigueResult:
     sections = tuple(analyze_section(inp, res, s, b1.value) for s in fat.sections)
     for s in sections:
         table_warnings.extend(s.warnings)
+    table_warnings.extend(connection_warnings(inp))
     cov = coverage_checks(inp, res)
 
     overall = STATUS_FAIL if any(s.status == STATUS_FAIL for s in sections) else STATUS_OK

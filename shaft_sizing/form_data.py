@@ -19,9 +19,11 @@ from .elements import KIND_NAMES, names_for_kinds
 from .fatigue import TORSION_TYPES
 from .fatigue_tables import SURFACE_NAMES, ascii_key, normalize_surface
 from .input_loader import AUTO, BEARING_NAMES, MASS_FIELDS, MASS_LIST, InputError, is_auto, parse_input
+from .press_fit import FITS
 
 MAX_YAML_BYTES = 1024 * 1024
-KEY_LOCATIONS = ("gear", "coupling")     # formda 1. ve 2. elemanın feder alanlarının ön eki
+KEY_LOCATIONS = ("gear", "coupling")     # formda 1. ve 2. elemanın bağlantı alanlarının ön eki
+NO_JOINT, KEY_JOINT, PRESS_JOINT = JOINT_CHOICES = ("Yok", "Feder", "Sıkı geçme")
 KEY_FORMS = ("A", "B")
 CUSTOM_TORSION = "Özel oran"
 TORSION_CHOICES = (*TORSION_TYPES, CUSTOM_TORSION)
@@ -64,6 +66,25 @@ KEY_FIELDS: dict[str, str] = {
     "p_hub_allow_mpa": "p_göbek",
     "tau_allow_mpa": "τ",
 }
+# Sıkı geçme: alan → (hata mesajındaki ad, formdaki ilk değer)
+PRESS_FIELDS: dict[str, tuple[str, float | None]] = {
+    "hub_width_mm": ("göbek genişliği", None),
+    "hub_outer_mm": ("göbek dış çapı", None),
+    "friction": ("sürtünme katsayısı μ", 0.12),
+    "slip_safety": ("kaymaya karşı emniyet k", 2.0),
+    "hub_yield_mpa": ("göbek akma sınırı", None),
+}
+# İsteğe bağlı alanlar: alan → (hata mesajındaki ad, varsayılan); yalnız varsayılandan farklıysa yazılır
+PRESS_OPTIONS: dict[str, tuple[str, float]] = {
+    "yield_safety": ("akma emniyeti", 1.2),
+    "rz_shaft_um": ("Rz, mil", 6.3),
+    "rz_hub_um": ("Rz, göbek", 10.0),
+    "hub_e_gpa": ("göbeğin elastisite modülü", 210.0),
+    "hub_poisson": ("göbeğin Poisson oranı", 0.3),
+    "hub_density_kg_m3": ("göbeğin yoğunluğu", 7850.0),
+    "hub_expansion_um_m_k": ("göbeğin ısıl genleşmesi", 12.0),
+}
+FIT_CHOICES: dict[str, str] = {"Otomatik": AUTO, **{fit: fit for fit in FITS}}
 MASS_SLOTS = tuple(MASS_FIELDS)          # formda 1. ve 2. elemanın kütle alanları; varsayılanları yoktur
 # alan → (hata mesajındaki ad, varsayılan)
 STIFFNESS_FIELDS: dict[str, tuple[str, float]] = {
@@ -104,17 +125,31 @@ def key_titles(names: tuple[str, str]) -> dict[str, str]:
     return {loc: f"{name} federi" for loc, name in zip(KEY_LOCATIONS, names)}
 
 
+def press_titles(names: tuple[str, str]) -> dict[str, str]:
+    """Sıkı geçme alanlarının ön eki → geçmenin varsayılan adı: 'Dişli sıkı geçmesi'."""
+    return {loc: f"{name} sıkı geçmesi" for loc, name in zip(KEY_LOCATIONS, names)}
+
+
+def key_fields(loc: str) -> list[str]:
+    return [f"{loc}_key_{f}" for f in ("name", "form", *KEY_FIELDS)]
+
+
+def press_fields(loc: str) -> list[str]:
+    return [f"{loc}_press_{f}" for f in ("name", *PRESS_FIELDS, "fit", *PRESS_OPTIONS)]
+
+
 def masses_needed(names: tuple[str, str]) -> str:
     return f"Rijitlik hesabı için {names[0].lower()} ve {names[1].lower()} kütlesini girin (yoksa 0 yazın)."
 
 
 def change_kinds(old: dict[str, Any], form: dict[str, Any]) -> dict[str, Any]:
-    """Eleman türü değişince yeni form: yazılanlar durur, adı değiştirilmemiş federler yeni türün adını alır."""
-    before, after = (key_titles(names_for_kinds(form_kinds(f))) for f in (old, form))
+    """Eleman türü değişince yeni form: yazılanlar durur, adı değiştirilmemiş bağlantılar yeni türün adını alır."""
     result = dict(form)
-    for loc in KEY_LOCATIONS:
-        if (form[f"{loc}_key_name"] or "").strip() in ("", before[loc]):
-            result[f"{loc}_key_name"] = after[loc]
+    for joint, titles in (("key", key_titles), ("press", press_titles)):
+        before, after = (titles(names_for_kinds(form_kinds(f))) for f in (old, form))
+        for loc in KEY_LOCATIONS:
+            if (form[f"{loc}_{joint}_name"] or "").strip() in ("", before[loc]):
+                result[f"{loc}_{joint}_name"] = after[loc]
     return result
 
 
@@ -293,6 +328,20 @@ def _convert_elements(top: dict[str, Any], listed: bool) -> dict[str, Any]:
     return form
 
 
+def _by_location(value: Any, fields: set[str], listed: bool) -> dict[str, dict[str, Any]]:
+    """Feder ya da sıkı geçme listesi: elemanın ön eki (KEY_LOCATIONS) → bağlantının alanları."""
+    result: dict[str, dict[str, Any]] = {}
+    for item in _list(value):
+        if not isinstance(item, dict):
+            raise _NotRepresentable
+        item = _dict(item, {"name", "location", *fields})
+        location = _chosen(item.get("location"), {loc: i + 1 if listed else loc for i, loc in enumerate(KEY_LOCATIONS)})
+        if location in result:
+            raise _NotRepresentable
+        result[location] = item
+    return result
+
+
 def _convert(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise _NotRepresentable
@@ -300,7 +349,7 @@ def _convert(data: Any) -> dict[str, Any]:
     top = _dict(data, {p.split(".")[0] for p, _ in BASE_FIELDS.values()}
                 | {"elements" if listed else kind for kind in DEFAULT_KINDS}
                 | {"rotation", "power_input", "extra_loads"}
-                | {"fatigue", "bearings_design", "keys", "cad", "stiffness"})
+                | {"fatigue", "bearings_design", "keys", "press_fits", "cad", "stiffness"})
     form = _convert_elements(top, listed)
     names = names_for_kinds(form_kinds(form))
     for block, optional in (("bearings", {"locating"}), ("material", set())):
@@ -334,19 +383,20 @@ def _convert(data: Any) -> dict[str, Any]:
     form["life_hours"] = _number(bearings.get("life_hours"))
     form["free_bearing"] = _chosen(bearings.get("free_bearing", "ball"), FREE_BEARING_CHOICES)
 
-    keys: dict[str, dict[str, Any]] = {}
-    for item in _list(top.get("keys")):
-        if not isinstance(item, dict):
-            raise _NotRepresentable
-        item = _dict(item, {"name", "location", "form", *KEY_FIELDS})
-        location = _chosen(item.get("location"), {loc: i + 1 if listed else loc for i, loc in enumerate(KEY_LOCATIONS)})
-        if location in keys:
-            raise _NotRepresentable
-        keys[location] = item
-    titles = key_titles(names)
+    keys = _by_location(top.get("keys"), {"form", *KEY_FIELDS}, listed)
+    presses = _by_location(top.get("press_fits"), {"fit", *PRESS_FIELDS, *PRESS_OPTIONS}, listed)
+    if set(keys) & set(presses):
+        raise _NotRepresentable
+    titles, press_names = key_titles(names), press_titles(names)
     for loc in KEY_LOCATIONS:
+        form[f"{loc}_joint"] = KEY_JOINT if loc in keys else PRESS_JOINT if loc in presses else NO_JOINT
+        item = presses.get(loc, {})
+        form[f"{loc}_press_name"] = _text(item.get("name")) if loc in presses else press_names[loc]
+        form[f"{loc}_press_fit"] = _chosen(AUTO if is_auto(item.get("fit", AUTO)) else item["fit"], FIT_CHOICES)
+        for field, (_, default) in (PRESS_FIELDS | PRESS_OPTIONS).items():
+            missing = default if loc not in presses or field in PRESS_OPTIONS else None
+            form[f"{loc}_press_{field}"] = _number(item.get(field, missing))
         item = keys.get(loc, {})
-        form[f"{loc}_key_on"] = loc in keys
         form[f"{loc}_key_name"] = _text(item.get("name")) if loc in keys else titles[loc]
         shape = _text(item.get("form", "A")).upper()
         if shape not in KEY_FORMS:
@@ -479,6 +529,20 @@ def _element_items(form: dict[str, Any], names: tuple[str, str]) -> list[dict[st
     return items
 
 
+def _press_item(form: dict[str, Any], loc: str, title: str, location: str | int) -> dict[str, Any]:
+    """Sıkı geçmenin dosyadaki karşılığı. Varsayılanında duran isteğe bağlı alanlar yazılmaz."""
+    def number(field: str, label: str) -> int | float:
+        return _required(form[f"{loc}_press_{field}"], f"{title}, {label}")
+    item = {"name": (form[f"{loc}_press_name"] or "").strip() or title, "location": location,
+            **{field: number(field, label) for field, (label, _) in PRESS_FIELDS.items()}}
+    if (fit := FIT_CHOICES[form[f"{loc}_press_fit"]]) != AUTO:
+        item["fit"] = fit
+    for field, (label, default) in PRESS_OPTIONS.items():
+        if (value := number(field, label)) != default:
+            item[field] = value
+    return item
+
+
 def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
     """Formu parse_input'a verilecek YAML sözlüğüne çevirir. Boş zorunlu alanda InputError verir.
 
@@ -531,7 +595,7 @@ def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
             data["bearings_design"]["free_bearing"] = kind
     keys = []
     for number, (loc, title) in enumerate(key_titles(names).items(), start=1):
-        if form[f"{loc}_key_on"]:
+        if form[f"{loc}_joint"] == KEY_JOINT:
             keys.append({
                 "name": (form[f"{loc}_key_name"] or "").strip() or title,
                 "location": loc if old else number,
@@ -540,6 +604,11 @@ def form_to_data(form: dict[str, Any]) -> dict[str, Any]:
             })
     if keys:
         data["keys"] = keys
+    presses = [_press_item(form, loc, title, loc if old else number)
+               for number, (loc, title) in enumerate(press_titles(names).items(), start=1)
+               if form[f"{loc}_joint"] == PRESS_JOINT]
+    if presses:
+        data["press_fits"] = presses
 
     cad: dict[str, Any] = {}
     if form["geometry_on"]:

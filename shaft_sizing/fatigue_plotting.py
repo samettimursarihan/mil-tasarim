@@ -160,7 +160,7 @@ def plot_profile(inp: ShaftInput, fres: FatigueResult, path: str | Path, selecti
 def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None, overall: str | None = None):
     """Kademeli mil profili; elemanlar ve kritik kesitler işaretli.
 
-    selection (3. aşama sonucu) verilirse rulmanlar gerçek D×B, federler gerçek L×h ve
+    selection (3. aşama sonucu) verilirse rulmanlar gerçek D×B, federler gerçek L×h, federli ve sıkı geçmeli
     göbekler gerçek genişlikleriyle çizilir. overall: başlıktaki genel sonuç; verilmezse
     selection ya da fres sonucu yazılır.
     """
@@ -177,8 +177,12 @@ def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None, o
     fig, ax = plt.subplots(figsize=(12, tall), constrained_layout=True)
     below = []              # milin altındaki etiketler
     keys = {k.spec.element_index: k for k in selection.keys} if selection is not None else {}
+    pressed = {p.spec.element_index: p for p in selection.press_fits} if selection is not None else {}
+    hubs = {i: c.spec.hub_width * MM for i, c in (*keys.items(), *pressed.items())}
 
-    def key_text(index: int) -> str:
+    def hub_text(index: int) -> str:
+        if (p := pressed.get(index)) is not None:
+            return f"\ngöbek {_tr(f'{hubs[index]:g}')}{f', {p.fit}' if p.fit is not None else ''}"
         k = keys.get(index)
         if k is None or k.length is None:
             return ""
@@ -194,10 +198,10 @@ def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None, o
         else:
             height = (e.pitch_diameter if e.kind == "gear" else e.diameter) * MM
             gd, text = max(gd, height), f"{name} Ø{_tr(f'{height:g}')}"
-        width = keys[i].spec.hub_width * MM if i in keys else 24.0 if e.kind == "coupling" else 20.0
+        width = hubs.get(i, 24.0 if e.kind == "coupling" else 20.0)
         ax.add_patch(Rectangle((ex - width / 2, -height / 2), width, height, facecolor="#f2f2f2", edgecolor=TEXT_2,
                                lw=1, zorder=1))
-        below.append(ax.text(ex, -height / 2 - 3, text + key_text(i), ha="center", va="top", fontsize=8.5,
+        below.append(ax.text(ex, -height / 2 - 3, text + hub_text(i), ha="center", va="top", fontsize=8.5,
                              color=TEXT_2))
 
     # Kademeler
@@ -261,8 +265,8 @@ def build_profile_figure(inp: ShaftInput, fres: FatigueResult, selection=None, o
     _style(ax)
     if overall is None:
         overall = selection.overall_status if selection is not None else fres.overall_status
-    title = "Kademeli mil profili, rulmanlar ve federler" if selection is not None else \
-        "Kademeli mil profili ve kritik kesitler"
+    title = "Kademeli mil profili ve kritik kesitler" if selection is None else \
+        f"Kademeli mil profili, rulmanlar ve {'mil-göbek bağlantıları' if pressed else 'federler'}"
     ax.set_title(f"{title}  ·  genel sonuç: {overall}", loc="left", fontsize=11, color=TEXT)
     if not inp.basic:
         _separate_downwards(fig, ax, below)

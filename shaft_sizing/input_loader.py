@@ -12,7 +12,7 @@ import yaml
 from .assembly import DesignError, InputError, num_mm
 from .cad_checks import validate_cad_geometry
 from .calculations import angular_velocity
-from .elements import KIND_NAMES, names_for_kinds
+from .elements import KIND_NAMES, genitive, names_for_kinds
 from .fatigue import POSITION_TOL, beta_from_alpha_eta, step_transitions
 from .fatigue_tables import SURFACE_NAMES, normalize_surface
 from .models import (
@@ -28,12 +28,14 @@ from .models import (
     GearInput,
     KeyInput,
     NotchSection,
+    PressFitInput,
     PulleyInput,
     ShaftInput,
     ShaftStep,
     StiffnessInput,
 )
 from .notch import KIND_STEP, NOTCH_KINDS, normalize_notch
+from .press_fit import FITS
 from .stiffness import poisson_ratio, tr_g
 
 POSITION_TOL_MM = 1e-9
@@ -61,10 +63,10 @@ ROTATIONS = {"cw": 1, "ccw": -1}
 BEARING_NAMES = ("A", "B")
 BEARING_KINDS = ("ball", "roller")
 MAX_HELIX_DEG = 45.0
-AUTO = "auto"                     # beta_k: βk'yi program hesaplar
+AUTO = "auto"                     # beta_k: βk'yi, fit: geçmeyi program seçer
 
-OPTIONAL_TOP_LEVEL = {"fatigue", "bearings_design", "keys", "cad", "stiffness", "rotation", "power_input",
-                      "extra_loads"}
+OPTIONAL_TOP_LEVEL = {"fatigue", "bearings_design", "keys", "press_fits", "cad", "stiffness", "rotation",
+                      "power_input", "extra_loads"}
 DEFAULT_CATALOG = Path(__file__).resolve().parent / "data" / "bearing_catalog.yaml"
 
 FATIGUE_SCHEMA: dict[str, Any] = {
@@ -291,6 +293,12 @@ def parse_input(data: Any, base_dir: str | Path | None = None) -> ShaftInput:
         bearing_design = _parse_bearing_design(data["bearings_design"], base_dir)
     if data.get("keys") is not None:
         keys = _parse_keys(data["keys"], listed)
+    press_fits: tuple[PressFitInput, ...] = ()
+    if data.get("press_fits") is not None:
+        if fatigue is None:
+            raise InputError("Sıkı geçme ('press_fits') için 'fatigue.steps' (kademeler) gerekli. "
+                             "'fatigue' bloğunu ekleyin.")
+        press_fits = _parse_press_fits(data["press_fits"], listed, elements, keys)
     cad = _parse_cad(data["cad"], fatigue) if data.get("cad") is not None else None
     if fatigue is not None:
         fatigue = _with_fillet_radii(fatigue, cad)
@@ -313,6 +321,7 @@ def parse_input(data: Any, base_dir: str | Path | None = None) -> ShaftInput:
         fatigue=fatigue,
         bearing_design=bearing_design,
         keys=keys,
+        press_fits=press_fits,
         cad=cad,
         stiffness=stiffness,
         bearings_swapped=swapped,
@@ -531,6 +540,18 @@ def _catalog_list(items: list[Any], block: str, kind: str, names: set[str]) -> t
     return tuple(specs)
 
 
+def _location(item: dict[str, Any], path: str, owner: str, listed: bool) -> str | int:
+    """Bağlantının oturduğu eleman. owner: mesajdaki ad, "'Dişli federi' federinin" gibi."""
+    loc = item["location"]
+    if listed and (isinstance(loc, bool) or loc not in (1, 2)):
+        raise InputError(f"{owner} yeri ('{path}.location') elemanın sırası, 1 ya da 2 olmalı "
+                         f"(girilen: {loc!r}). 'gear' ve 'coupling' yalnız eski biçimde kullanılır.")
+    if not listed and loc not in ("gear", "coupling"):
+        raise InputError(f"{owner} yeri 'gear' (dişli) ya da 'coupling' (kaplin) olmalı "
+                         f"('{path}.location', girilen: {loc!r}).")
+    return loc
+
+
 def _parse_keys(data: Any, listed: bool) -> tuple[KeyInput, ...]:
     if not isinstance(data, list) or not data:
         raise InputError("'keys' en az bir feder içeren bir liste olmalı.")
@@ -542,13 +563,7 @@ def _parse_keys(data: Any, listed: bool) -> tuple[KeyInput, ...]:
         path = f"keys[{i}]"
         _check_item(item, required, set(), path)
         name = str(item["name"])
-        loc = item["location"]
-        if listed and (isinstance(loc, bool) or loc not in (1, 2)):
-            raise InputError(f"'{name}' federinin yeri ('{path}.location') elemanın sırası, 1 ya da 2 olmalı "
-                             f"(girilen: {loc!r}). 'gear' ve 'coupling' yalnız eski biçimde kullanılır.")
-        if not listed and loc not in ("gear", "coupling"):
-            raise InputError(f"'{name}' federinin yeri 'gear' (dişli) ya da 'coupling' (kaplin) olmalı "
-                             f"('{path}.location', girilen: {loc!r}).")
+        loc = _location(item, path, f"'{name}' federinin", listed)
         if loc in seen:
             raise InputError(f"Aynı yere ({loc}) birden fazla feder tanımlanmış.")
         seen.add(loc)
@@ -563,6 +578,73 @@ def _parse_keys(data: Any, listed: bool) -> tuple[KeyInput, ...]:
         keys.append(KeyInput(name=name, location=loc, hub_width=hub * 1e-3, form=form,
                              p_shaft_allow=p_shaft * 1e6, p_hub_allow=p_hub * 1e6, tau_allow=tau * 1e6))
     return tuple(keys)
+
+
+# alan → (PressFitInput alanı, SI çarpanı, mesajdaki ad); hepsi sıfırdan büyük olmalı
+PRESS_REQUIRED: dict[str, tuple[str, float, str]] = {
+    "hub_width_mm": ("hub_width", 1e-3, "Göbek genişliği"),
+    "hub_outer_mm": ("hub_outer", 1e-3, "Göbek dış çapı"),
+    "friction": ("friction", 1.0, "Sürtünme katsayısı μ"),
+    "slip_safety": ("slip_safety", 1.0, "Kaymaya karşı emniyet k"),
+    "hub_yield_mpa": ("hub_yield", 1e6, "Göbek akma sınırı"),
+}
+PRESS_OPTIONAL: dict[str, tuple[str, float, str]] = {
+    "yield_safety": ("yield_safety", 1.0, "Akma emniyeti"),
+    "rz_shaft_um": ("rz_shaft", 1e-6, "Milin pürüzlülüğü Rz"),
+    "rz_hub_um": ("rz_hub", 1e-6, "Göbeğin pürüzlülüğü Rz"),
+    "hub_e_gpa": ("hub_e", 1e9, "Göbeğin elastisite modülü"),
+    "hub_poisson": ("hub_poisson", 1.0, "Göbeğin Poisson oranı ν"),
+    "hub_density_kg_m3": ("hub_density", 1.0, "Göbeğin yoğunluğu"),
+    "hub_expansion_um_m_k": ("hub_expansion", 1e-6, "Göbeğin ısıl genleşme katsayısı"),
+}
+PRESS_ZERO_OK = ("rz_shaft_um", "rz_hub_um", "hub_poisson")
+
+
+def _parse_press_fits(data: Any, listed: bool, elements: tuple[ElementInput, ElementInput],
+                      keys: tuple[KeyInput, ...]) -> tuple[PressFitInput, ...]:
+    if not isinstance(data, list) or not data:
+        raise InputError("'press_fits' en az bir sıkı geçme içeren bir liste olmalı.")
+    names = names_for_kinds(tuple(e.kind for e in elements))
+    result: list[PressFitInput] = []
+    for i, item in enumerate(data, start=1):
+        path = f"press_fits[{i}]"
+        _check_item(item, {"name", "location", *PRESS_REQUIRED}, {"fit", *PRESS_OPTIONAL}, path)
+        name = str(item["name"])
+        loc = _location(item, path, f"'{name}' sıkı geçmesinin", listed)
+        values: dict[str, float] = {}
+        for key, (field, factor, label) in (PRESS_REQUIRED | PRESS_OPTIONAL).items():
+            if key not in item:
+                continue
+            value = _as_number(item[key], f"{path}.{key}")
+            if key == "friction" and not 0 < value < 1:
+                raise InputError(f"{label} ('{path}.{key}') 0 ile 1 arasında olmalı (girilen: {value:g}).")
+            if key == "hub_poisson" and not POISSON_RANGE[0] <= value <= POISSON_RANGE[1]:
+                raise InputError(f"{label} ('{path}.{key}') {tr_g(POISSON_RANGE[0])} ile {tr_g(POISSON_RANGE[1])} "
+                                 f"arasında olmalı (girilen: {value:g}).")
+            if value < 0 or (value == 0 and key not in PRESS_ZERO_OK):
+                rule = "negatif olamaz" if key in PRESS_ZERO_OK else "sıfırdan büyük olmalı"
+                raise InputError(f"{label} ('{path}.{key}') {rule} (girilen: {value:g}).")
+            if key in ("slip_safety", "yield_safety") and value < 1:
+                raise InputError(f"{label} ('{path}.{key}') en az 1 olmalı (girilen: {value:g}).")
+            values[field] = value * factor
+        fit = item.get("fit", AUTO)
+        if not is_auto(fit) and fit not in FITS:
+            raise InputError(f"Bilinmeyen geçme ('{path}.fit'): {fit!r}. Geçerli adlar: {AUTO}, {', '.join(FITS)}.")
+        spec = PressFitInput(name=name, location=loc, fit=None if is_auto(fit) else fit, **values)
+
+        element, owner = elements[spec.element_index], names[spec.element_index]
+        if any(p.element_index == spec.element_index for p in result):
+            raise InputError(f"Aynı yere ({loc}) birden fazla sıkı geçme tanımlanmış.")
+        if any(k.element_index == spec.element_index for k in keys):
+            raise InputError(f"{owner} için hem feder ('keys') hem sıkı geçme ('press_fits') tanımlanmış; "
+                             "bir elemanda yalnız biri olabilir.")
+        limit = {"gear": lambda e: e.pitch_diameter, "pulley": lambda e: e.diameter}.get(element.kind)
+        if limit is not None and spec.hub_outer >= limit(element) - 1e-9:
+            what = "taksimat çapından" if element.kind == "gear" else "çapından"
+            raise InputError(f"Göbek dış çapı ('{path}.hub_outer_mm', {num_mm(spec.hub_outer)} mm) {genitive(owner)} "
+                             f"{what} ({num_mm(limit(element))} mm) küçük olmalı.")
+        result.append(spec)
+    return tuple(result)
 
 
 def _check_item(item: Any, required: set[str], optional: set[str], path: str) -> None:
