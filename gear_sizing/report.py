@@ -578,7 +578,7 @@ def _print_required_module(inp: GearPairInput, r: GearPairResult, out: Out) -> N
             ("yüzeye göre", "SH", inp.flank_safety, r.s_h, exponents[1], r.required_module[1])):
         suffix, numeric = ("", "") if power == "1" else (f"^({power})", f"^({power})")
         out(f"{name}: mn·({symbol}min/{symbol}){suffix} = {plain(r.module)}·({plain(limit)}/{_sig(min(values))}){numeric} = "
-            f"{fmt(value, 3)} mm")
+            f"{fmt(value, 4)} mm")
 
 
 SUMMARY_COLUMNS = ("Büyüklük", *NAMES)
