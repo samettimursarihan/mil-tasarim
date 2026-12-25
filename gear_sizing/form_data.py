@@ -88,11 +88,12 @@ FACTOR_NAMES = {
     "z_r": "ZR", "y_nt": "YNT", "y_delta_rel": "YδrelT", "y_r_rel": "YRrelT", "y_x": "YX", "z_nt": "ZNT", "z_w": "ZW",
     "z_x": "ZX", "z_bd": "ZB/ZD",
 }
-SINGLE_FACTORS = (*AT_LEAST_ONE, *POSITIVE)          # ikisi için ortak
+SINGLE_FACTORS, PAIR_FACTORS = (*AT_LEAST_ONE, *POSITIVE), POSITIVE_PAIRS      # iki dişli için ortak; dişli dişli
 COMPUTED, UNIT = "hesaplanır", "1"
 SHAFT_DESIGN = "Bu bir mil tasarımı; Mil sayfasında açın."
 # Hesabın iletilerinde dosya yazımını gösteren parçalar → formdaki karşılığı
-FORM_WORDS = {" (reversing: true)": "", "factors.kv ile girin": "Faktörler sekmesinden girin"}
+FORM_WORDS = {" (reversing: true)": "", "factors.kv ile girin": "Faktörler sekmesinden girin",
+              "factors.kh_beta girin": "Faktörler sekmesinden daha büyük bir KHβ girin"}
 
 
 def gear_field(i: int, name: str) -> str:
