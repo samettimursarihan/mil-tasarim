@@ -8,7 +8,7 @@ from typing import NamedTuple
 from shaft_sizing.input_loader import DesignError
 from shaft_sizing.report import fmt
 
-from .body import rim_factor, rim_thickness
+from .body import corner_at_root, rim_factor, rim_state, rim_thickness
 from .geometry import involute, tool_tip_half_width
 from .models import (
     FlankStress,
@@ -163,14 +163,16 @@ def root_stress(inp: GearPairInput, geo: Geometry, forces: Forces, k: LoadFactor
     y_x = _given(given.y_x, _each(lambda m: size_factor(mn, m.size_class), inp.materials))
     y_nt, y_delta, y_r = (_given(v, ONES) for v in (given.y_nt, given.y_delta_rel, given.y_r_rel))
     rim = _each(rim_thickness, geo.df, inp.bore, inp.keyway)
-    y_b = _each(lambda s_r: rim_factor(s_r, geo.tooth_height), rim)
+    corner = _each(corner_at_root, geo.df, inp.bore, inp.keyway)
+    state = _each(lambda s_r, c: rim_state(s_r, geo.tooth_height, c), rim, corner)
+    y_b = _each(lambda s_r, s: rim_factor(s_r, geo.tooth_height, s), rim, state)
     sigma_f0 = _each(lambda t, yb: forces.ft / (geo.width * mn) * t.y_fa * t.y_sa * k.y_eps * y_beta * yb, tooth, y_b)
     sigma_f = _each(lambda s: s * k.k_a * k.k_v * k.k_f_beta * k.k_f_alpha, sigma_f0)
     allow = _each(lambda m, *y: m.root_strength / inp.root_safety * math.prod(y), inp.materials, y_nt, y_delta, y_r, y_x)
     return RootStress(
         tooth=tooth, y_fa=_each(lambda t: t.y_fa, tooth), y_sa=_each(lambda t: t.y_sa, tooth), y_beta=y_beta, y_x=y_x,
-        y_nt=y_nt, y_delta_rel=y_delta, y_r_rel=y_r, rim=rim, y_b=y_b, sigma_f0=sigma_f0, sigma_f=sigma_f, sigma_f_allow=allow,
-        s_f=_each(lambda a, s: inp.root_safety * a / s, allow, sigma_f))
+        y_nt=y_nt, y_delta_rel=y_delta, y_r_rel=y_r, rim=rim, corner=corner, rim_state=state, y_b=y_b,
+        sigma_f0=sigma_f0, sigma_f=sigma_f, sigma_f_allow=allow, s_f=_each(lambda a, s: inp.root_safety * a / s, allow, sigma_f))
 
 
 # ------------------------------------------------------------------ yüzey basıncı

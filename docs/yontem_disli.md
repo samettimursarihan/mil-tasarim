@@ -73,6 +73,7 @@ fazla, yalnız biri yazılır.
 | `materials` | `[pinyon, çark]`: tablodaki ad ya da elle girilen değerler | | zorunlu |
 | `application_factor` ya da `application` | KA ya da `{driver, machine}`; tam biri | 1…3 | zorunlu |
 | `helix_angle_deg` | Helis açısı β | 0…30° | 0 |
+| `pinion_hand` | Pinyonun helis yönü; çarkınki tersidir. β = 0 iken etkisizdir | `right` / `left` | `right` |
 | `pressure_angle_deg` | Normal kavrama açısı αn | 15…25° | 20 |
 | `profile_shift` | `[x1, x2]` | her biri −1…1,5 | `[0, 0]` |
 | `center_distance_mm` | Eksen aralığı a [mm]; x1 + x2 bundan hesaplanır | > 0 | – |
@@ -215,9 +216,12 @@ yuvarlanma dairesindedir. Mil programına dişliyi şu değerlerle girin:
 
 | Mil tasarımındaki alan | Değer |
 |---|---|
+| `power_kw` | Girilen güç; tork girildiyse P = T1·2π·n1/60000 [kW], T1 N·m (6 anlamlı basamak) |
+| `speed_rpm` | n1 ya da n2 |
+| `hand` | Dişlinin helis yönü (`pinion_hand`; çarkta tersi); yalnız β > 0 iken yazılır |
 | `pitch_diameter_mm` | dw1 ya da dw2 |
-| `helix_angle_deg` | βw; tanβw = tanβ·dw1/d1 |
 | `pressure_angle_deg` | αwn; tanαwn = tanαwt·cosβw |
+| `helix_angle_deg` | βw; tanβw = tanβ·dw1/d1 |
 
 Mil programı bunlarla aynı Ftw, Fr ve Fa'yı bulur. Profil kaydırma toplamı 0 olan
 çiftte bu değerler d, β ve αn'dir.
@@ -303,6 +307,15 @@ sR/h ≥ 1,2          YB = 1
 sR/h ≤ 0,5          YB = 2,40082 (formülün 0,5'teki değeri) ve sonuç YETERSİZ
 ```
 
+sR yuvanın ortasında ölçülür; yuvanın köşesi diş dibine daha yakındır:
+
+```
+köşe = √[(delik/2 + t2)² + (b/2)²]
+köşe ≥ df/2         sR/h ne olursa olsun YB = 2,40082 ve sonuç YETERSİZ
+```
+
+Köşe hesabı raporda yalnız bu durumda yazılır.
+
 YB'nin kaynağı ISO 6336-3 ve IACS UR M56'dır. Formül, kendi başına duran bir gövde
 içindir; gerçekte mil göbeği içeriden destekler. Bu destek hesaba katılmadığı için
 sonuç güvenli taraftadır. Gövde yetmiyorsa deliği küçültün, modülü büyütün ya da
@@ -318,8 +331,8 @@ yuva = b_y·(R + t2) − [½·b_y·√(R² − b_y²/4) + R²·asin(b_y/(2R))]
 ```
 
 b_y yuvanın genişliği, yuva da onun delik dairesinin dışında kalan alanıdır. A, diş
-profilinin çevrelediği alandır ([Diş profili](#diş-profili)). sR ≤ 0 ise kütle
-hesaplanmaz.
+profilinin çevrelediği alandır ([Diş profili](#diş-profili)). sR ≤ 0 ise ya da yuvanın
+köşesi diş dibine ulaşıyorsa kütle hesaplanmaz.
 
 ## Diş profili
 
@@ -378,8 +391,8 @@ ZR = (3/Rz10)^(0,32 − 0,0002·s)
 
 ## Karar, modül seçimi ve gerekli modül
 
-İki dişlide de SF ≥ SFmin ve SH ≥ SHmin ise ve delikli dişlide sR > 0,5·h ise sonuç
-UYGUN, değilse YETERSİZ'dir. Rapor hangi dişlinin neyi sağlamadığını sayılarla yazar
+İki dişlide de SF ≥ SFmin ve SH ≥ SHmin ise ve delikli dişlide sR > 0,5·h ise (feder
+yuvasının köşesi de diş dibine ulaşmıyorsa) sonuç UYGUN, değilse YETERSİZ'dir. Rapor hangi dişlinin neyi sağlamadığını sayılarla yazar
 ("çark yüzeyi: SH = 0,87 < 1,20").
 
 `module_mm: auto` iken DIN 780'in 1. serisi küçükten büyüğe denenir. Bütün hesap (KV
@@ -436,11 +449,13 @@ Uyarılar kararı değiştirmez. Kodun sonundaki `_1` pinyonu, `_2` çarkı gös
 
 **STEP modeli.** İki dişli, kavrama konumunda tek dosyadadır: `disli_cifti` montajında
 `pinyon` ve `cark`. Pinyonun ekseni Z'de, çarkınki x = a'dadır; dişliler z = 0…b
-arasındadır. Helis dişlide pinyon sağ, çark sol helistir; genişlik boyunca burulma
-b·tanβ/(d/2)'dir. Delik gerçek silindirdir, feder yuvası +y yönündedir. Eğriler profil
+arasındadır. Helis dişlide pinyonun yönü `pinion_hand`'dir (varsayılan sağ), çarkınki
+tersidir; genişlik boyunca burulma b·tanβ/(d/2)'dir. Delik gerçek silindirdir, feder yuvası +y yönündedir. Eğriler profil
 noktalarından geçen spline'dır (eğri başına 16 nokta). Her dişli tek ve geçerli bir katı
-değilse ya da hacmi A_net·b'den 10⁻⁴'ten (oran) çok sapıyorsa dosya yazılmaz, hata verilir.
-Modül seçilemediyse, sR ≤ 0 ise ya da yuvanın köşesi diş dibi dairesini aşıyorsa model
+değilse ya da hacmi A_net·b'den 5·10⁻⁴'ten (oran) çok sapıyorsa dosya yazılmaz, hata
+verilir. Burulan yüzeyler CAD çekirdeğinde yaklaşık kurulur; az dişli helis pinyonda hacim
+1,9·10⁻⁴'e kadar sapar, yüzeyin tam profilden uzaklığı ise mn ≤ 5 mm'de 1 µm dolayındadır.
+Modül seçilemediyse, sR ≤ 0 ise ya da yuvanın köşesi diş dibi dairesine ulaşıyorsa model
 yoktur. Girişim uyarısı olan çiftte modeldeki
 dişler birbirinin içine girer; bu ayrıca yazılır.
 
@@ -468,7 +483,7 @@ ama dayanmıyorsa sonuç YETERSİZ'dir.
 | Feder yuvası istenen dişlide delik yok ya da çapı 12 < d ≤ 50 mm dışında | Hata |
 | `cast_iron: true` iken `e_gpa` yok ya da `hardened: true` var | Hata |
 | SF < SFmin ya da SH < SHmin | YETERSİZ |
-| Gövde yetersiz: sR ≤ 0,5·h | YETERSİZ |
+| Gövde yetersiz: sR ≤ 0,5·h ya da feder yuvasının köşesi diş dibine ulaşıyor | YETERSİZ |
 | `module_mm: auto` ile serideki hiçbir modül yetmiyor | YETERSİZ |
 | Alttan kesme, girişim, ince diş başı ve öteki uyarılar | Yalnız uyarı |
 
@@ -574,7 +589,7 @@ Testlerdeki beklenen değerler programdan bağımsız hesaplanmıştır. Bunlara
   verdiği değerdir; mil programı aynı kuvvetleri bulur.
 - **Profil:** noktaları takım benzetiminin açtığı dişle 10⁻⁶ rad içinde aynıdır. 60 rastgele çiftte,
   kavrama boyunca dişler birbirine girmez; girişim uyarısı olan çiftte girer.
-- **STEP:** katıların hacmi profilden bulunanla 10⁻⁴ (oran) içinde aynıdır; dosya geri
+- **STEP:** örneklerde katıların hacmi profilden bulunanla 10⁻⁴ (oran) içinde aynıdır; dosya geri
   okunup adlar, yerler, delikler ve helis yönleri denetlenir.
 - **Rapor satırları:** rapordaki sayısal satırlar, yazılan sayılardan yeniden hesaplanır.
 

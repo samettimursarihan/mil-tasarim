@@ -81,6 +81,7 @@ class GearPairInput:
     width_ratio: float | None = None     # ψ = b/(π·mn)
     application: tuple[str, str] | None = None   # KA tablodan alındıysa (tahrik, iş makinesi)
     helix_angle: float = 0.0             # β
+    pinion_hand: str = "right"           # pinyonun helis yönü, right | left; çarkınki tersidir (β = 0 iken etkisiz)
     pressure_angle: float = math.radians(20)     # αn
     profile_shift: Pair = (0.0, 0.0)     # x1, x2; eksen aralığı verildiyse kullanılmaz
     center_distance: float | None = None     # a [mm]
@@ -204,6 +205,8 @@ class RootStress:
     y_delta_rel: Pair
     y_r_rel: Pair
     rim: OptionalPair                    # sR, delik (yuva) ile diş dibi arası; deliksiz dişlide None
+    corner: tuple[bool, bool]            # feder yuvasının köşesi diş dibine ulaşıyor
+    rim_state: tuple[str, str]           # gövdenin durumu: uygun | ince | yetersiz
     y_b: Pair                            # YB
     sigma_f0: Pair
     sigma_f: Pair
@@ -245,7 +248,7 @@ class GearPairResult(Geometry, Forces, LoadFactors, RootStress, FlankStress):
     width_ratio: float                   # ψ; girildiyse girilen, yoksa b/(π·mn)
     required_module: Pair                # (dibe göre, yüzeye göre)
     area: Pair                           # deliksiz enine kesit alanı [mm²]
-    mass: OptionalPair                   # [kg]; delik diş dibine ulaşıyorsa None
+    mass: OptionalPair                   # [kg]; delik ya da yuva diş dibine ulaşıyorsa None
     failures: tuple[str, ...]            # sağlanmayan koşullar, sayılarla
     notices: tuple[Notice, ...]
     status: str                          # UYGUN | YETERSİZ

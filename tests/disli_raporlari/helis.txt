@@ -2,7 +2,7 @@
 DİŞLİ ÇİFTİ HESABI (diş dibi ve yüzey basıncı)
 ================================================================
 Güç P = 22 kW, pinyonun devri n1 = 960 d/dk
-Diş sayıları: z1 = 19 (pinyon), z2 = 58 (çark); helis dişli, β = 15°; αn = 20°; kalite 7 (DIN 3961)
+Diş sayıları: z1 = 19 (pinyon), z2 = 58 (çark); helis dişli, β = 15° (pinyon sağ, çark sol); αn = 20°; kalite 7 (DIN 3961)
 Modül ve genişlik: mn = 4 mm, b = 45 mm
 Eksen aralığı a = 160 mm (girildi); profil kaydırma bundan hesaplanır, x1'i program böler
 Takım: hf = 1,25, ρf = 0,375 (mn'in katı)
@@ -106,6 +106,9 @@ Yuvarlanma dairesindeki açılar:
   αwn = atan(tan(αwt)·cos(βw)) = atan(tan(21,1796°)·cos(15,0510°)) = 20,5145°
 Mil hesabına (shaft_sizing) bu değerleri girin; aynı Ft, Fr ve Fa bulunur:
   Mil tasarımındaki alan   Pinyon      Çark
+  power_kw                     22        22
+  speed_rpm                   960  314,4828
+  hand                      right      left
   pitch_diameter_mm       78,9610  241,0390
   pressure_angle_deg      20,5145   20,5145
   helix_angle_deg         15,0510   15,0510

@@ -1,7 +1,8 @@
 """Dişli çiftinin STEP modeli. cadquery yalnızca burada ve yalnızca gerektiğinde import edilir.
 
 Ölçüler mm'dir. Pinyonun ekseni Z'de, merkezi orijindedir; çarkınki x = a'dadır. Dişliler kavrama konumunda, z = 0…b
-arasındadır. Helis dişlide pinyon sağ, çark sol helistir ve iki dişli genişlik boyunca kavramada kalır.
+arasındadır. Helis dişlide pinyonun yönü girdidendir (varsayılan sağ), çarkınki tersidir; iki dişli genişlik boyunca
+kavramada kalır.
 """
 
 from __future__ import annotations
@@ -17,12 +18,13 @@ import numpy as np
 from shaft_sizing.cad_model import CadError, import_cadquery
 from shaft_sizing.report import fmt
 
-from .body import bore_reach, keyway_size, net_area
+from .body import keyway_size, net_area
 from .models import GEAR_NAMES, GearPairInput, GearPairResult, Pair
 from .profile import ToothProfile, gear_center, mesh_rotation, tooth_profile
 
 CURVE_POINTS = 16                # spline'ın geçtiği nokta sayısı, eğri başına
-VOLUME_TOL = 1e-4                # hacmin, profil alanından bulunana göre izin verilen sapması
+VOLUME_TOL = 5e-4                # hacmin, profil alanından bulunana göre izin verilen sapması. Burulan yüzeyler CAD
+                                 # çekirdeğinde yaklaşık kurulur; az dişli helis pinyonda sapma 1,9e-4'e çıkar
 SHORT_ARC = 1e-4                 # [mm] bundan kısa baş ya da dip yayı çizilmez, komşu eğriler uç uca getirilir
 ASSEMBLY_NAME, PART_NAMES = "disli_cifti", ("pinyon", "cark")
 INTERFERENCE = "Girişim var; modelde dişler birbirinin içine girer."
@@ -68,8 +70,8 @@ def _outline_wire(cq, profile: ToothProfile, teeth: int, rotation: float):
 
 
 def helix_twist(inp: GearPairInput, r: GearPairResult, i: int) -> float:
-    """Genişlik boyunca burulma [rad]; saat yönünün tersi artı: pinyon sağ helis, çark sol."""
-    return (1 if i == 0 else -1) * r.width * math.tan(inp.helix_angle) / (r.d[i] / 2)
+    """Genişlik boyunca burulma [rad]; saat yönünün tersi artı: sağ helis artı, sol helis eksi. İki dişlininki terstir."""
+    return (1 if (inp.pinion_hand == "right") == (i == 0) else -1) * r.width * math.tan(inp.helix_angle) / (r.d[i] / 2)
 
 
 def build_gear(inp: GearPairInput, r: GearPairResult, i: int):
@@ -103,16 +105,23 @@ def check_volume(name: str, volume: float, expected: float) -> None:
                        "mm³).")
 
 
-def _check_buildable(inp: GearPairInput, r: GearPairResult | None) -> None:
+def step_problem(r: GearPairResult | None) -> str | None:
+    """Modelin yapılamama nedeni; yapılabiliyorsa None."""
     if r is None:
-        raise CadError("Serideki hiçbir modül yetmediği için STEP modeli üretilemez.")
-    for name, rim, bore, keyway, df in zip(GEAR_NAMES, r.rim, inp.bore, inp.keyway, r.df):
+        return "Serideki hiçbir modül yetmediği için STEP modeli üretilemez."
+    for name, rim, corner in zip(GEAR_NAMES, r.rim, r.corner):
         if rim is None:
             continue
-        reason = "(sR ≤ 0)" if rim <= 0 else "(yuvanın köşesinde)" if bore_reach(bore, keyway) >= df / 2 else ""
+        reason = "(sR ≤ 0)" if rim <= 0 else "(yuvanın köşesinde)" if corner else ""
         if reason:
-            raise CadError(f"STEP modeli üretilemez: {name} deliği ya da feder yuvası diş dibine ulaşıyor {reason}. Deliği "
-                           "küçültün ya da modülü büyütün.")
+            return (f"STEP modeli üretilemez: {name} deliği ya da feder yuvası diş dibine ulaşıyor {reason}. Deliği "
+                    "küçültün ya da modülü büyütün.")
+    return None
+
+
+def _check_buildable(inp: GearPairInput, r: GearPairResult | None) -> None:
+    if (problem := step_problem(r)) is not None:
+        raise CadError(problem)
 
 
 def _export(assembly, path: Path) -> None:

@@ -98,10 +98,12 @@ Yuvarlanma dairesindeki açılar:
   βw = atan(tan(β)·dw1/d1) = atan(tan(0°)·32,0603/30,0000) = 0,0000°
   αwn = atan(tan(αwt)·cos(βw)) = atan(tan(28,4412°)·cos(0,0000°)) = 28,4412°
 Mil hesabına (shaft_sizing) bu değerleri girin; aynı Ft, Fr ve Fa bulunur:
-  Mil tasarımındaki alan   Pinyon     Çark
-  pitch_diameter_mm       32,0603  44,8844
-  pressure_angle_deg      28,4412  28,4412
-  helix_angle_deg          0,0000   0,0000
+  Mil tasarımındaki alan   Pinyon      Çark
+  power_kw                1,88496   1,88496
+  speed_rpm                   600  428,5714
+  pitch_diameter_mm       32,0603   44,8844
+  pressure_angle_deg      28,4412   28,4412
+  helix_angle_deg          0,0000    0,0000
 
 5. Yük faktörleri (ISO 6336-1, C yöntemi)
 -----------------------------------------

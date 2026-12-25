@@ -103,9 +103,9 @@ def test_interference_is_reported(tmp_path):
 
 
 def test_wrong_volume_stops_the_model(monkeypatch, tmp_path):
-    check_volume("pinyon", 1000.09, 1000)
-    with pytest.raises(CadError, match=r"pinyon: 1000,2 mm³, beklenen 1000,0 mm³"):
-        check_volume("pinyon", 1000.2, 1000)
+    check_volume("pinyon", 1000.49, 1000)
+    with pytest.raises(CadError, match=r"pinyon: 1000,6 mm³, beklenen 1000,0 mm³"):
+        check_volume("pinyon", 1000.6, 1000)
     monkeypatch.setattr(cad_model, "net_area", lambda area, *_: area * 1.001)
     pair = design(case("duz"))
     with pytest.raises(CadError, match="hacmi beklenenden farklı"):

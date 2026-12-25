@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from shaft_sizing.pipeline import _PLOT_LOCK, check_reportlab
+from shaft_sizing.pipeline import check_reportlab, plotting
 
 from .models import GearDesign
 
@@ -23,7 +23,7 @@ def create_plots(design: GearDesign, out_dir: str | Path, stem: str) -> list[tup
         for path in files:
             path.unlink(missing_ok=True)     # önceki çalıştırmanın çizimleri yeni sonuç sanılmasın
         return []
-    with _PLOT_LOCK:
+    with plotting():
         return [(title, plot(design.inp, design.result, path)) for (title, plot, _), path in zip(plots, files)]
 
 

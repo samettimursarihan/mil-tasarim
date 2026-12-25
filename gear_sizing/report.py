@@ -12,16 +12,18 @@ from .design import (
     GIVEN,
     MIN_TOTAL_CONTACT,
     UNDERCUT_TOL,
+    corner_text,
     factor_sources,
     required_module_exponents,
     tip_limit,
 )
-from .body import MIN_RIM, RIM_CONSTANTS, RIM_FAIL, RIM_OK, THIN_RIM, keyway_area, keyway_size, rim_state
+from .body import MIN_RIM, RIM_CONSTANTS, RIM_FAIL, RIM_OK, THIN_RIM, bore_reach, keyway_area, keyway_size, rim_state
 from .formatting import plain, significant as _sig
 from .geometry import involute, tool_tip_half_width
 from .models import GEAR_NAMES, WARNING, GearDesign, GearMaterial, GearPairInput, GearPairResult, Pair
 from .strength import low_load_rule
 from .tables import KV_CONSTANTS, QUALITY_FACTORS, SIZE_FACTORS
+from .transfer import shaft_values
 
 Out = Callable[[str], None]
 NAMES = tuple(n.capitalize() for n in GEAR_NAMES)
@@ -119,6 +121,12 @@ def application_text(inp: GearPairInput) -> str:
     return f"KA = {plain(inp.application_factor)} (tablodan: {driver}, {machine} iş makinesi)"
 
 
+def hand_text(inp: GearPairInput) -> str:
+    """'(pinyon sağ, çark sol)': helis yönleri"""
+    first, second = ("sağ", "sol") if inp.pinion_hand == "right" else ("sol", "sağ")
+    return f"(pinyon {first}, çark {second})"
+
+
 def body_text(inp: GearPairInput, i: int) -> str:
     """'delik 28 mm, feder yuvası b = 8 mm, t2 = 3,3 mm (DIN 6885)'"""
     if not inp.bore[i]:
@@ -132,7 +140,7 @@ def body_text(inp: GearPairInput, i: int) -> str:
 def _print_inputs(inp: GearPairInput, out: Out) -> None:
     load = f"Güç P = {plain(inp.power_kw)} kW" if inp.torque is None else f"Pinyondaki tork T1 = {plain(inp.torque / 1e3)} N·m"
     out(f"{load}, pinyonun devri n1 = {plain(inp.speed_rpm)} d/dk")
-    kind = "düz dişli" if inp.helix_angle == 0 else f"helis dişli, β = {exact_deg(inp.helix_angle)}"
+    kind = "düz dişli" if inp.helix_angle == 0 else f"helis dişli, β = {exact_deg(inp.helix_angle)} {hand_text(inp)}"
     out(f"Diş sayıları: z1 = {inp.teeth[0]} (pinyon), z2 = {inp.teeth[1]} (çark); {kind}; "
         f"αn = {exact_deg(inp.pressure_angle)}; kalite {inp.quality} (DIN 3961)")
     module = "modülü program seçer" if inp.module is None else f"mn = {plain(inp.module)} mm"
@@ -206,6 +214,11 @@ def _print_selection(design: GearDesign, out: Out) -> None:
     if design.result is None:
         out(NO_MODULE)
     else:
+        for c in design.candidates:
+            for i, name in enumerate(GEAR_NAMES):
+                if c.corner[i] and rim_state(c.rim[i], c.tooth_height) != RIM_FAIL:
+                    out(f"mn = {plain(c.module)} mm: {name}da feder yuvasının köşesi diş dibine ulaşıyor "
+                        f"({corner_text(design.inp, c.df[i], i)}).")
         out(f"Seçilen modül: mn = {plain(design.result.module)} mm. Bundan sonraki bölümler bu modülle.")
 
 
@@ -297,7 +310,8 @@ def _print_mass(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
                 f"{area}")
             holes += f" − {area}"
         if r.mass[i] is None:
-            out("    m = –: delik ya da yuva diş dibine ulaşıyor, sR ≤ 0")
+            out("    m = –: " + ("delik ya da yuva diş dibine ulaşıyor, sR ≤ 0" if r.rim[i] <= 0 else
+                                 "feder yuvasının köşesi diş dibine ulaşıyor"))
         else:
             total = f"({_sig(r.area[i], 7)}{holes})" if holes else _sig(r.area[i], 7)
             out(f"    m = {plain(inp.materials[i].density)}·{plain(r.width)}·{total}/10⁹ = {_sig(r.mass[i])} kg")
@@ -391,11 +405,19 @@ def _print_rim(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
         text = RIM_TEXTS.get(rim_state(rim, r.tooth_height), "→ ince")
         out(f"  {name.ljust(6)}: sR = ({fmt(r.df[i], 4)} − {plain(inp.bore[i])})/2{depth} = {fmt(rim, 4)} mm; sR/h = "
             f"{_signed(rim)}/{h} = {fmt(rim / r.tooth_height, 4)} {text}")
+        if r.corner[i]:
+            (width, t2), reach, limit = keyway_size(inp.bore[i]), bore_reach(inp.bore[i], True), r.df[i] / 2
+            digits = 4
+            while reach > limit and fmt(reach, digits) == fmt(limit, digits) and digits < 12:
+                digits += 1
+            out(JoinedLine(f"    yuvanın köşesi = √[(delik/2 + t2)² + (b/2)²] = √[({plain(inp.bore[i])}/2 + {plain(t2)})² + "
+                           f"({plain(width)}/2)²] = {fmt(reach, digits)} mm ≥ df/2 = {fmt(limit, digits)} mm → YETERSİZ"))
 
 
 # ------------------------------------------------------------------ kuvvetler
 
-def _print_forces(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
+def _print_forces(design: GearDesign, out: Out) -> None:
+    inp, r = design.inp, design.result
     beta, awt, t1 = exact_deg(inp.helix_angle), _deg(r.alpha_wt), _sig(r.torque, 7)
     out(f"v = π·d1·n1/60000 = π·{fmt(r.d[0], 4)}·{plain(inp.speed_rpm)}/60000 = {_sig(r.speed)} m/s")
     out(f"Ft = 2T1/d1 = 2·{t1}/{fmt(r.d[0], 4)} = {_sig(r.ft, 6)} N (taksimat dairesinde; mukavemet hesabı bunu kullanır)")
@@ -407,14 +429,17 @@ def _print_forces(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
     out(f"  βw = atan(tan(β)·dw1/d1) = atan(tan({beta})·{fmt(r.dw[0], 4)}/{fmt(r.d[0], 4)}) = {_deg(r.beta_w)}")
     out(f"  αwn = atan(tan(αwt)·cos(βw)) = atan(tan({awt})·cos({_deg(r.beta_w)})) = {_deg(r.alpha_wn)}")
     out("Mil hesabına (shaft_sizing) bu değerleri girin; aynı Ft, Fr ve Fa bulunur:")
-    _table(out, [("  Mil tasarımındaki alan", *NAMES), *((f"  {name}", *values) for name, values in shaft_inputs(r))])
+    _table(out, [("  Mil tasarımındaki alan", *NAMES), *((f"  {name}", *values) for name, values in shaft_inputs(design))])
 
 
-def shaft_inputs(r: GearPairResult) -> list[tuple[str, tuple[str, str]]]:
-    """Mil tasarımında dişli elemanının alanları ve iki dişli için değerleri."""
-    return [("pitch_diameter_mm", (fmt(r.dw[0], 4), fmt(r.dw[1], 4))),
-            ("pressure_angle_deg", (fmt(math.degrees(r.alpha_wn), 4),) * 2),
-            ("helix_angle_deg", (fmt(math.degrees(r.beta_w), 4),) * 2)]
+def shaft_inputs(design: GearDesign) -> list[tuple[str, tuple[str, str]]]:
+    """Mil tasarımının alanları ve iki dişli için değerleri; helis yönü yalnız helis dişlide yazılır."""
+    values = [shaft_values(design, i) for i in (0, 1)]
+    rows = [(name, tuple(plain(v[name]) for v in values)) for name in ("power_kw", "speed_rpm")]
+    if values[0]["hand"] is not None:
+        rows.append(("hand", tuple(v["hand"] for v in values)))
+    return rows + [(name, tuple(fmt(v[name], 4) for v in values))
+                   for name in ("pitch_diameter_mm", "pressure_angle_deg", "helix_angle_deg")]
 
 
 # ------------------------------------------------------------------ yük faktörleri
@@ -505,14 +530,14 @@ def _print_rim_factor(r: GearPairResult, out: Out) -> None:
     factor, constant = map(plain, RIM_CONSTANTS)
     h = fmt(r.tooth_height, 4)
     out(f"YB, ince gövde faktörü: YB = {factor}·ln({constant}·h/sR), sR/h ≥ {plain(THIN_RIM)} ise 1")
-    for name, rim, value in zip(GEAR_NAMES, r.rim, r.y_b):
-        state = rim_state(rim, r.tooth_height)
+    for name, rim, state, value in zip(GEAR_NAMES, r.rim, r.rim_state, r.y_b):
         if rim is None:
             text = "1 (deliksiz)"
         elif state == RIM_OK:
             text = f"1 (sR/h ≥ {plain(THIN_RIM)})"
         elif state == RIM_FAIL:
-            text = (f"{factor}·ln({constant}/{plain(MIN_RIM)}) = {fmt(value, 4)} (hesaplandı; sR/h ≤ {plain(MIN_RIM)}, formülün "
+            reason = f"sR/h ≤ {plain(MIN_RIM)}" if rim_state(rim, r.tooth_height) == RIM_FAIL else "yuvanın köşesi diş dibinde"
+            text = (f"{factor}·ln({constant}/{plain(MIN_RIM)}) = {fmt(value, 4)} (hesaplandı; {reason}, formülün "
                     "sınırdaki değeri)")
         else:
             text = f"{factor}·ln({constant}·{h}/{fmt(rim, 4)}) = {fmt(value, 4)} (hesaplandı)"
@@ -696,8 +721,8 @@ def summary_rows(inp: GearPairInput, r: GearPairResult) -> list[list[str]]:
     """SUMMARY_COLUMNS sırasıyla özet."""
     def row(name: str, values: Pair, digits: int) -> list[str]:
         return [name, *(fmt(v, digits) for v in values)]
-    status = ["UYGUN" if f >= inp.root_safety and h >= inp.flank_safety and rim_state(s, r.tooth_height) != RIM_FAIL
-              else "YETERSİZ" for f, h, s in zip(r.s_f, r.s_h, r.rim)]
+    status = ["UYGUN" if f >= inp.root_safety and h >= inp.flank_safety and s != RIM_FAIL
+              else "YETERSİZ" for f, h, s in zip(r.s_f, r.s_h, r.rim_state)]
     return [
         ["Malzeme", *(m.name for m in inp.materials)],
         ["Diş sayısı z", *(str(z) for z in inp.teeth)],
@@ -752,7 +777,7 @@ def calculation_sections(design: GearDesign) -> list[Section]:
         sections += [
             ("Geometri", lambda out: _print_geometry(inp, r, out)),
             ("Diş kontrolleri", lambda out: _print_checks(inp, r, out)),
-            ("Kuvvetler ve mil hesabına girilecek değerler", lambda out: _print_forces(inp, r, out)),
+            ("Kuvvetler ve mil hesabına girilecek değerler", lambda out: _print_forces(design, out)),
             ("Yük faktörleri (ISO 6336-1, C yöntemi)", lambda out: _print_load_factors(inp, r, src, out)),
             ("Diş dibi (DIN 3990-3, kuvvet diş başında)", lambda out: _print_root(inp, r, src, out)),
             ("Yüzey basıncı (DIN 3990-2)", lambda out: _print_flank(inp, r, src, out)),

@@ -45,6 +45,7 @@ from .report import (
     assumption_lines,
     calculation_sections,
     exact_deg,
+    hand_text,
     print_sections,
     summary_rows,
 )
@@ -88,7 +89,7 @@ def _load_rows(inp: GearPairInput) -> Rows:
 
 def _geometry_rows(inp: GearPairInput) -> Rows:
     rows = [["Diş sayıları z1 / z2", f"{inp.teeth[0]} / {inp.teeth[1]}"],
-            ["Helis açısı β", exact_deg(inp.helix_angle) if inp.helix_angle else "0° (düz dişli)"],
+            ["Helis açısı β", f"{exact_deg(inp.helix_angle)} {hand_text(inp)}" if inp.helix_angle else "0° (düz dişli)"],
             ["Kavrama açısı αn", exact_deg(inp.pressure_angle)],
             ["Modül mn", "program seçer (DIN 780, 1. seri)" if inp.module is None else f"{plain(inp.module)} mm"],
             ["Genişlik b", f"{plain(inp.width)} mm"] if inp.width_ratio is None else

@@ -28,9 +28,10 @@ from .tables import DRIVERS, MACHINES, application_factor, find_name, materials
 ROOT = "gear_pair"
 REQUIRED = ("speed_rpm", "teeth", "module_mm", "quality", "materials")
 OPTIONAL = {"power_kw", "torque_nm", "width_mm", "width_ratio", "application_factor", "application", "helix_angle_deg",
-            "pressure_angle_deg", "profile_shift", "center_distance_mm", "pinion_shift", "tool", "reversing", "safety",
+            "pinion_hand", "pressure_angle_deg", "profile_shift", "center_distance_mm", "pinion_shift", "tool", "reversing", "safety",
             "lubrication", "factors", "bore_mm", "keyway"}
 REPORT_FIELDS = ("project", "author")
+HANDS = ("right", "left")
 SHIFT_RANGE = (-1.0, 1.5)
 REVERSING_ROOT_SAFETY = 2.0
 STEEL_E_GPA, STEEL_DENSITY, CAST_DENSITY = 206, 7850, 7200      # elle girilen malzemenin varsayılanları
@@ -260,6 +261,10 @@ def parse_gear_input(data: Any) -> GearPairInput:
 
     ka, application = _parse_application(gear)
     helix = _in_range(gear.get("helix_angle_deg", 0), f"{ROOT}.helix_angle_deg", "Helis açısı", 0, 30, "°")
+    hand = gear.get("pinion_hand", HANDS[0])
+    if hand not in HANDS:
+        raise InputError(f"Pinyonun helis yönü ('{ROOT}.pinion_hand') right (sağ) ya da left (sol) olmalı (girilen: {hand!r}). "
+                         "Çarkın yönü hep tersidir.")
     alpha = math.radians(_in_range(gear.get("pressure_angle_deg", 20), f"{ROOT}.pressure_angle_deg", "Kavrama açısı",
                                    15, 25, "°"))
 
@@ -292,7 +297,8 @@ def parse_gear_input(data: Any) -> GearPairInput:
         materials=tuple(_parse_material(m, f"{ROOT}.materials[{i}]")
                         for i, m in enumerate(_two(gear["materials"], f"{ROOT}.materials"), start=1)),
         application_factor=ka, power_kw=power, torque=torque, module=module, width=width, width_ratio=width_ratio,
-        application=application, helix_angle=math.radians(helix), pressure_angle=alpha, profile_shift=shift,
+        application=application, helix_angle=math.radians(helix), pinion_hand=hand, pressure_angle=alpha,
+        profile_shift=shift,
         center_distance=distance, pinion_shift=pinion_shift, tool=_parse_tool(gear, alpha), reversing=reversing,
         root_safety=_at_least(safety.get("root", REVERSING_ROOT_SAFETY if reversing else 1.4), f"{ROOT}.safety.root",
                               "Diş dibi emniyeti SFmin", 1),

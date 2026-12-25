@@ -8,7 +8,7 @@ from dataclasses import fields
 
 from shaft_sizing.report import fmt
 
-from .body import MIN_RIM, RIM_FAIL, RIM_THIN, THIN_RIM, gear_mass, rim_state
+from .body import MIN_RIM, RIM_FAIL, RIM_THIN, RIM_TOL, THIN_RIM, bore_reach, gear_mass
 from .formatting import plain
 from .geometry import pair_geometry
 from .models import (
@@ -62,12 +62,23 @@ def tip_limit(material: GearMaterial) -> float:
     return THIN_TIP_HARDENED if material.hardened else THIN_TIP
 
 
-def _rim_failure(name: str, rim: float, tooth_height: float) -> str:
-    limit = MIN_RIM * tooth_height
-    digits = _enough_digits(rim, limit) if abs(rim - limit) > TOL * tooth_height else 2
+def corner_text(inp: GearPairInput, root_diameter: float, i: int) -> str:
+    """'23,14 mm ≥ 23,12 mm': feder yuvasının köşesi ve diş dibi dairesinin yarıçapı."""
+    reach, limit = bore_reach(inp.bore[i], True), root_diameter / 2
+    digits = _enough_digits(reach, limit) if reach - limit > TOL * limit else 2
+    return f"{fmt(reach, digits)} mm ≥ {fmt(limit, digits)} mm"
+
+
+def _rim_failure(inp: GearPairInput, geo: Geometry, root: RootStress, i: int) -> str:
+    """Gövde neden yetersiz: sR ≤ 0,5·h ya da sR yeterken yuvanın köşesi diş dibinde."""
+    name, rim, limit = GEAR_NAMES[i], root.rim[i], MIN_RIM * geo.tooth_height
+    if rim <= limit + RIM_TOL * geo.tooth_height:
+        digits = _enough_digits(rim, limit) if abs(rim - limit) > TOL * geo.tooth_height else 2
+        reason = f"sR = {fmt(rim, digits)} mm ≤ {plain(MIN_RIM)}·h = {fmt(limit, digits)} mm"
+    else:
+        reason = f"feder yuvasının köşesi diş dibine ulaşıyor ({corner_text(inp, geo.df[i], i)})"
     whole = {"pinyon": "pinyonu", "çark": "çarkı"}[name]
-    return (f"{name} gövdesi: sR = {fmt(rim, digits)} mm ≤ {plain(MIN_RIM)}·h = {fmt(limit, digits)} mm; deliği küçültün, "
-            f"modülü büyütün ya da {whole} mille tek parça yapın")
+    return f"{name} gövdesi: {reason}; deliği küçültün, modülü büyütün ya da {whole} mille tek parça yapın"
 
 
 def _failures(inp: GearPairInput, geo: Geometry, root: RootStress, flank: FlankStress) -> tuple[str, ...]:
@@ -76,8 +87,7 @@ def _failures(inp: GearPairInput, geo: Geometry, root: RootStress, flank: FlankS
               for name, s in zip(GEAR_NAMES, root.s_f) if s < inp.root_safety]
     result += [f"{name} yüzeyi: SH = {_shortfall(s, inp.flank_safety)}"
                for name, s in zip(GEAR_NAMES, flank.s_h) if s < inp.flank_safety]
-    result += [_rim_failure(name, s, geo.tooth_height)
-               for name, s in zip(GEAR_NAMES, root.rim) if rim_state(s, geo.tooth_height) == RIM_FAIL]
+    result += [_rim_failure(inp, geo, root, i) for i in (0, 1) if root.rim_state[i] == RIM_FAIL]
     return tuple(result)
 
 
@@ -117,7 +127,8 @@ def _gear_notices(inp: GearPairInput, geo: Geometry, root: RootStress) -> Iterat
             yield Notice(WARNING, f"notch_range_{i + 1}",
                          f"{title}: çentik parametresi qs = {fmt(q_s, 3)}, YSa formülünün geçerli olduğu 1…8 aralığının "
                          "dışında.")
-        if rim_state(rim := root.rim[i], geo.tooth_height) == RIM_THIN:
+        if root.rim_state[i] == RIM_THIN:
+            rim = root.rim[i]
             limit = THIN_RIM * geo.tooth_height
             digits = _enough_digits(rim, limit)
             yield Notice(NOTE, f"thin_rim_{i + 1}",
@@ -172,8 +183,8 @@ def evaluate_pair(inp: GearPairInput, module: float) -> GearPairResult:
     psi = geo.width / (math.pi * module) if inp.width_ratio is None else inp.width_ratio
     failures = _failures(inp, geo, root, flank)
     area = tuple(gear_area(inp, geo, i) for i in (0, 1))
-    mass = tuple(gear_mass(area[i], geo.width, inp.materials[i].density, inp.bore[i], inp.keyway[i], root.rim[i])
-                 for i in (0, 1))
+    mass = tuple(gear_mass(area[i], geo.width, inp.materials[i].density, inp.bore[i], inp.keyway[i], root.rim[i],
+                           root.corner[i]) for i in (0, 1))
     return GearPairResult(
         **_fields(geo), **_fields(forces), **_fields(k), **_fields(root), **_fields(flank), width_ratio=psi,
         required_module=_required_module(inp, module, root, flank), area=area, mass=mass, failures=failures,

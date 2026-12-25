@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import math
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import cached_property
 from pathlib import Path
+
+import matplotlib.pyplot as plt
 
 from .cad_checks import KIND_NOTE, CadCheckResult, Notice, check_cad, collect_notices
 from .cad_model import ModelResult
@@ -23,6 +27,18 @@ from .stiffness_plotting import plot_deflection
 
 # pyplot tek bir genel durum kullanır; arayüzde iki oturum aynı anda çizim yapmamalı.
 _PLOT_LOCK = threading.Lock()
+
+
+@contextmanager
+def plotting() -> Iterator[None]:
+    """Çizimleri sıraya koyar; içinde açılan şekiller, dosya yazılamasa da kapatılır."""
+    with _PLOT_LOCK:
+        before = set(plt.get_fignums())
+        try:
+            yield
+        finally:
+            for number in set(plt.get_fignums()) - before:
+                plt.close(number)
 
 
 class Analysis:
@@ -93,7 +109,7 @@ class Analysis:
 def create_plots(a: Analysis, out_dir: str | Path, stem: str) -> list[tuple[str, Path]]:
     """PNG'leri yazar; (başlık, dosya) listesi döndürür."""
     out = Path(out_dir)
-    with _PLOT_LOCK:
+    with plotting():
         images = []
         if not a.inp.basic:
             images.append(("Kuvvet şeması (mile sol uçtan bakış)",

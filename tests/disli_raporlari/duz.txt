@@ -100,6 +100,8 @@ Yuvarlanma dairesindeki açılar:
   αwn = atan(tan(αwt)·cos(βw)) = atan(tan(20,0000°)·cos(0,0000°)) = 20,0000°
 Mil hesabına (shaft_sizing) bu değerleri girin; aynı Ft, Fr ve Fa bulunur:
   Mil tasarımındaki alan   Pinyon      Çark
+  power_kw                     15        15
+  speed_rpm                  1460  478,6885
   pitch_diameter_mm       60,0000  183,0000
   pressure_angle_deg      20,0000   20,0000
   helix_angle_deg          0,0000    0,0000

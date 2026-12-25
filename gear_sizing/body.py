@@ -35,15 +35,23 @@ def rim_thickness(root_diameter: float, bore: float, keyway: bool) -> float | No
     return (root_diameter - bore) / 2 - keyway_depth(bore, keyway) if bore else None
 
 
-def rim_state(rim: float | None, tooth_height: float) -> str:
+def corner_at_root(root_diameter: float, bore: float, keyway: bool) -> bool:
+    """Feder yuvasının köşesi diş dibi dairesine ulaşıyor mu? sR yuvanın ortasında ölçülür, köşe daha dışarıdadır."""
+    return keyway and bore_reach(bore, keyway) >= root_diameter / 2
+
+
+def rim_state(rim: float | None, tooth_height: float, corner: bool = False) -> str:
+    """corner: yuvanın köşesi diş dibinde (corner_at_root); gövde sR ne olursa olsun yetersizdir."""
+    if corner:
+        return RIM_FAIL
     if rim is None or rim / tooth_height >= THIN_RIM - RIM_TOL:
         return RIM_OK
     return RIM_FAIL if rim / tooth_height <= MIN_RIM + RIM_TOL else RIM_THIN
 
 
-def rim_factor(rim: float | None, tooth_height: float) -> float:
+def rim_factor(rim: float | None, tooth_height: float, state: str | None = None) -> float:
     """YB: ince gövdede diş dibi gerilmesini büyüten faktör; gövde yetersizse formülün sınırdaki değeri."""
-    state = rim_state(rim, tooth_height)
+    state = state or rim_state(rim, tooth_height)
     if state == RIM_OK:
         return 1.0
     factor, constant = RIM_CONSTANTS
@@ -64,8 +72,9 @@ def net_area(area: float, bore: float, keyway: bool) -> float:
     return area - math.pi * bore ** 2 / 4 - keyway_area(bore, keyway)
 
 
-def gear_mass(area: float, width: float, density: float, bore: float, keyway: bool, rim: float | None) -> float | None:
-    """Gövdesi boşaltılmamış dişlinin kütlesi [kg]; delik ya da yuva diş dibine ulaşıyorsa None."""
-    if rim is not None and rim <= 0:
+def gear_mass(area: float, width: float, density: float, bore: float, keyway: bool, rim: float | None,
+              corner: bool) -> float | None:
+    """Gövdesi boşaltılmamış dişlinin kütlesi [kg]; delik, yuva ya da yuvanın köşesi diş dibine ulaşıyorsa None."""
+    if corner or rim is not None and rim <= 0:
         return None
     return density * 1e-9 * width * net_area(area, bore, keyway)
