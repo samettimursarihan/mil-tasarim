@@ -497,7 +497,8 @@ def test_hub_that_cannot_be_mounted():
     a = analyze(data)
     p = press(a)
     assert p.status == "UYGUN" and a.sres.part_status(p) == "YETERSİZ" and a.overall.startswith("YETERSİZ")
-    assert "Takılacağı uç: monte edilemez" in "\n".join(lines_of(print_selection_report, a.inp, a.sres))
+    text = "\n".join(lines_of(print_selection_report, a.inp, a.sres))
+    assert "Takılacağı uç: monte edilemez" in text and "Seçim sonucu: UYGUN; montaj: YETERSİZ" in text
 
 
 # ------------------------------------------------------------------ girdi
@@ -680,6 +681,7 @@ def test_pdf_tables_and_texts(name, tmp_path):
                  "devrilme momentinin sıkı geçmedeki yüzey basıncına etkisi hesaba katılmaz", "aynı sıcaklıktadır",
                  "sıkı geçme dışındaki geçme toleransları incelenmez", "Feder tam torku iletir"):
         assert part in assumptions, part
+    assert "b0, b1, feder ve rulman tabloları kullanıcı tarafından sağlandı." in sources       # βk'ler otomatik
     assert "V. Temiz, Mil-Göbek Bağlantıları" in sources and "ISO 286" in sources and "DIN 743-2" in sources
 
 

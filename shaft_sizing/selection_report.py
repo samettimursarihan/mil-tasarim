@@ -208,8 +208,8 @@ def _print_rotation(out, p: PressFitResult) -> None:
     nu, nu_m = num(s.hub_poisson), "0,3"
     out(f"  Dönme kaybı (ω = {w} rad/s, a = d/2, c = D_G/2; metre ve pascal ile):")
     out("    u_G = ρ_G·ω²·a·[(1 − ν_G)·a² + (3 + ν_G)·c²]/(4·E_G)")
-    out(f"        = {num(s.hub_density)}·{w}²·{a}·[(1 − {nu})·{a}² + (3 + {nu})·{c}²]/(4·{num(s.hub_e / 1e9)}·10⁹) = "
-        f"{sci(p.hub_growth)} m")
+    out(f"        = {num(s.hub_density)}·{w}²·{a}·[(1 − {nu})·{a}² + (3 + {nu})·{c}²]/(4·{num(s.hub_e / 1e9)}·10⁹)")
+    out(f"        = {sci(p.hub_growth)} m")
     out("    u_M = ρ_M·ω²·a³·(1 − ν_M)/(4·E_M)")
     out(f"        = {num(p.shaft.density)}·{w}²·{a}³·(1 − {nu_m})/(4·{num(p.shaft.e_modulus / 1e9)}·10⁹) = "
         f"{sci(p.shaft_growth)} m")
@@ -261,8 +261,9 @@ def _print_chosen(out, p: PressFitResult, c: FitCandidate) -> None:
         out(f"    S_mil = Re/σ_mil = {num(p.shaft.yield_strength * MPA)}/{fmt(c.shaft_stress * MPA)} = "
             f"{fmt_safety(c.shaft_safety)}")
     out("  Montaj:")
-    out(f"    Göbek sıcaklığı t = 20 + (U_maks + d/1000)/(α_G·d) = 20 + ({fmt(c.u_max * MM, 3)} + {d}/1000)/"
-        f"({num(s.hub_expansion * 1e6)}·10⁻⁶·{d}) = {fmt(c.temperature, 1)} °C")
+    out("    Göbek sıcaklığı t = 20 + (U_maks + d/1000)/(α_G·d)")
+    out(f"                      = 20 + ({fmt(c.u_max * MM, 3)} + {d}/1000)/({num(s.hub_expansion * 1e6)}·10⁻⁶·{d}) = "
+        f"{fmt(c.temperature, 1)} °C")
     out(f"    Presleme kuvveti F_pres = π·d·b·μ·p_maks = π·{d}·{b}·{mu}·{fmt(c.p_max * MPA)} = {fmt(c.press_force, 0)} N "
         f"= {fmt(c.press_force / 1e3)} kN")
 
@@ -273,8 +274,9 @@ def _print_press_fit(out, p: PressFitResult, mount: str | None) -> None:
     q = fmt(p.diameter / s.hub_outer, 4)
     out("")
     out(f"■ {s.name} – {p.element.lower()}, x = {fmt(p.x * MM, 1)} mm, d = {d} mm, göbek {b} mm "
-        f"({fmt(p.hub_start * MM, 1)}…{fmt(p.hub_end * MM, 1)} mm), D_G = {num_mm(s.hub_outer)} mm")
-    out(f"  μ = {num(s.friction)}, istenen: S_kayma ≥ k = {num(s.slip_safety)}, S_göbek ve S_mil ≥ {num(s.yield_safety)}")
+        f"({fmt(p.hub_start * MM, 1)}…{fmt(p.hub_end * MM, 1)} mm)")
+    out(f"  Göbek dış çapı D_G = {num_mm(s.hub_outer)} mm, μ = {num(s.friction)}")
+    out(f"  İstenen: S_kayma ≥ k = {num(s.slip_safety)}, S_göbek ve S_mil ≥ {num(s.yield_safety)}")
     out("  F = √((2T/d)² + Fa²)")
     out(f"    = √((2·{fmt(p.torque, 3)}/{fmt(p.diameter, 4)})² + {fmt(p.axial)}²) = {fmt(p.force)} N")
     e_g, e_m = num(s.hub_e * MPA), num(p.shaft.e_modulus * MPA)
@@ -299,7 +301,10 @@ def _print_press_fit(out, p: PressFitResult, mount: str | None) -> None:
     _print_chosen(out, p, p.chosen)
     out(f"    Takılacağı uç: {mount or 'monte edilemez'}")
     tail = f" ({'; '.join(p.reasons)})" if p.reasons else ""
-    out(f"  Sonuç: {p.status}{tail}")
+    if mount is None:
+        out(f"  Seçim sonucu: {p.status}{tail}; montaj: {STATUS_FAIL}")
+    else:
+        out(f"  Sonuç: {p.status}{tail}")
 
 
 def _carried_text(c: CarriedAxial) -> str:

@@ -684,8 +684,14 @@ def _assumptions_and_sources(d: ReportData) -> list:
     flow: list = [*_section("F. Varsayımlar"), Paragraph("Yöntem varsayımları", H2), *_bullets(items)]
     if cad is not None and cad.assumptions:
         flow += [Paragraph("Kullanıcı kabulleri", H2), *_bullets(cad.assumptions)]
-    sources = cad.sources if cad is not None and cad.sources else DEFAULT_SOURCES
-    if d.inp.fatigue is not None and any(s.auto for s in d.inp.fatigue.sections):
+    automatic = [s.auto for s in d.inp.fatigue.sections] if d.inp.fatigue is not None else []
+    if cad is not None and cad.sources:
+        sources = cad.sources
+    elif automatic and all(automatic):      # βk değerlerini kullanıcı vermedi
+        sources = (DEFAULT_SOURCES[0].replace(" βk,", ""), *DEFAULT_SOURCES[1:])
+    else:
+        sources = DEFAULT_SOURCES
+    if any(automatic):
         sources = (*sources, AUTO_SOURCE)
     if d.sres is not None and any(b.has_axial for b in d.sres.bearings):
         sources = (*sources, AXIAL_SOURCE)
