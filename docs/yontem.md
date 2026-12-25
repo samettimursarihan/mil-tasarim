@@ -826,6 +826,9 @@ pip install -r requirements-cad.txt      # yalnızca STEP düğmesi için
 python -m streamlit run app.py
 ```
 
+Arayüz iki sayfadır: bu belgedeki mil hesabının sayfası (Mil) ve
+[dişli çiftinin sayfası](yontem_disli.md#arayüz); üstteki menüden seçilir.
+
 Windows'ta `arayuz.bat` dosyasına çift tıklamak yeterlidir. Arayüz yalnızca bu
 bilgisayardan açılır (localhost); ağdaki diğer bilgisayarlar erişemez.
 Kapatmak için açılan komut penceresini kapatın.
@@ -881,9 +884,14 @@ Kapatmak için açılan komut penceresini kapatın.
 
 | Modül | Görev |
 |---|---|
-| `app.py` | Streamlit sayfası; hesap yapmaz |
+| `app.py` | Arayüzün girişi: sayfa düzeni ve iki sayfanın menüsü |
+| `ui/mil.py` | Mil sayfası; hesap yapmaz |
+| `ui/disli.py` | Dişli çifti sayfası; hesap yapmaz |
+| `ui/ortak.py` | İki sayfanın ortak parçaları: oturum, form alanları, dosya düğmeleri |
 | `shaft_sizing/pipeline.py` | Tüm aşamaları çalıştıran akış (komut satırıyla ortak) |
-| `shaft_sizing/form_data.py` | Form ile YAML arasında dönüşüm, sayı yazımının denetimi |
+| `shaft_sizing/form_data.py` | Form ile YAML arasında dönüşüm, sayı yazımının denetimi, dişlinin mil formuna yazılması |
+| `gear_sizing/form_data.py` | Dişli formu ile tasarım dosyası arasında dönüşüm |
+| `gear_sizing/transfer.py` | Dişli hesabından mile aktarılan değerler |
 | `shaft_sizing/step_worker.py` | STEP üretimi için ayrı süreç |
 
 | YETERSİZ sonuç | Hatalı girdi |

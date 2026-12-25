@@ -15,6 +15,7 @@ varsayımlarını anlatır. Mil hesabının belgesi [yontem.md](yontem.md) dosya
 - [Karar, modül seçimi ve gerekli modül](#karar-modül-seçimi-ve-gerekli-modül)
 - [Uyarılar ve notlar](#uyarılar-ve-notlar)
 - [Çizimler, STEP modeli ve PDF raporu](#çizimler-step-modeli-ve-pdf-raporu)
+- [Arayüz](#arayüz)
 - [Hata mı, YETERSİZ mi?](#hata-mı-yetersiz-mi)
 - [Tablolar](#tablolar)
 - [Ders formülleriyle karşılaştırırken](#ders-formülleriyle-karşılaştırırken)
@@ -212,7 +213,8 @@ Fn = √(Ftw² + Fr² + Fa²)
 ```
 
 Ft taksimat dairesindedir ve mukavemet hesabında kullanılır. Mile etkiyen kuvvetler
-yuvarlanma dairesindedir. Mil programına dişliyi şu değerlerle girin:
+yuvarlanma dairesindedir. Mil programına dişliyi şu değerlerle girin; arayüzde bunları
+[Mile aktar](#mile-aktarma) düğmesi yazar:
 
 | Mil tasarımındaki alan | Değer |
 |---|---|
@@ -463,6 +465,55 @@ dişler birbirinin içine girer; bu ayrıca yazılır.
 kaynaklar. `--step` de verildiyse modelin hacim ve kütleleri özete eklenir. Hiçbir modül
 yetmediyse de yazılır; denenen modüllerin tablosu B bölümündedir.
 
+## Arayüz
+
+```bash
+python -m streamlit run app.py
+```
+
+Üstteki menüden "Dişli çifti" seçilir; sayfanın adresi `/disli`'dir. Kurulum ve arayüzün
+genel kuralları [mil belgesindedir](yontem.md#arayüz).
+
+- **Girdiler (sol panel):** Örnek seçilir, kayıtlı tasarım açılır ya da alanlar doldurulur.
+  Boş bırakılabilen alanda, boşken geçerli olan değer soluk yazıyla görünür. Bir seçim
+  yüzünden gizlenen alanın yazılanı durur ama hesaba ve dosyaya girmez.
+- **"Tasarımı kaydet"** komut satırının da açtığı tasarım dosyasını indirir. Yalnız seçili
+  alanlar yazılır. Elle yazılan SFmin hep yazılır: boşken geçerli olan değer, dişler iki
+  yönde de zorlanınca 1,4'ten 2'ye çıkar.
+- **İki dişliye ayrı girilen** faktörde ve Rz'de ikisi de doldurulur ya da ikisi de boş
+  bırakılır.
+- **Sonuç:** en düşük SF ve SH, hangi dişlide oldukları ve sınırları; altında özet,
+  çizimler, denenen modüller (modülü program seçiyorsa), hesap adımları ve uyarılar.
+- **Dosyalar:** PDF ve STEP ayrı ayrı ya da birlikte üretilir. STEP üretilemeyecekse düğmesi
+  kapalıdır ve nedeni altında yazar. Girdi değişince eski dosyalar silinir.
+- Sayfa değişince iki sayfanın da yazılanları, sonuçları ve dosyaları durur. Tarayıcıda
+  sayfayı yenilemek yeni bir oturum açar.
+
+### Mile aktarma
+
+"Mile aktar" kutusunda dişli (pinyon ya da çark) ve mildeki yeri (1. ya da 2. eleman)
+seçilir. Düğme, mil sayfasındaki forma şunları yazar ve o sayfayı açar:
+
+- elemanın türü (Dişli), yuvarlanma dairesi çapı, kavrama açısı, helis açısı ve helis yönü
+  (düz dişlide helis yönü alanı değişmez),
+- dişlinin kütlesi (hesaplanabildiyse; Rijitlik sekmesindeki alan),
+- milin gücü ve devri,
+- güç girişi. Pinyonun çarkı döndürdüğü kabul edilir: çark kendi milinin güç girişidir,
+  pinyonun milinde güç girişi öteki elemandır. Çarkın döndürdüğü çiftte güç girişini
+  aktarmadan sonra değiştirin.
+
+Değerler [yukarıdaki tablodakilerdir](#kuvvetler-ve-mil-hesabına-girilecek-değerler).
+Aktarma, mil sayfasında son yazılanların üzerine yapılır.
+
+**Aktarılmayanlar:** elemanın yeri, kavrama yeri, milin dönüş yönü, elemanın bağlantısı ve
+öteki eleman. Bunlar milin yerleşimine bağlıdır; aktarmadan sonra denetleyin. İki mil ayrı
+ayrı hesaplanırken millerin dönüş yönleri ters, kavrama yerleri 180° farklı olmalıdır. KA da
+aktarılmaz, mil hesabı anma torkuyla yapılır.
+
+Mil sayfasındaki bilgi kutusu ne yazıldığını, milin eski ve yeni gücünü ve devrini gösterir.
+Ara milde iki kademenin güçleri ya da devirleri uyuşmuyorsa buradan görülür. "Aktarmayı geri
+al" aktarmadan önceki formu getirir; ilk düzenlemeden sonra kutu da düğme de kalkar.
+
 ## Hata mı, YETERSİZ mi?
 
 Girdi tutarsızsa ya da böyle bir çift yapılamıyorsa hata verilir. Çift yapılabiliyor
@@ -473,7 +524,7 @@ ama dayanmıyorsa sonuç YETERSİZ'dir.
 | Aralık dışı değer, bilinmeyen, eksik ya da birlikte verilemeyen alan | Hata |
 | Bilinmeyen malzeme, tahrik ya da iş makinesi (geçerli adlar listelenir) | Hata |
 | Takımın uç yarıçapı takıma sığmıyor (olabilecek en büyük değer yazılır) | Hata |
-| Mil tasarımı bu programla açıldı | Hata |
+| Mil tasarımı bu programla (arayüzde bu sayfada) açıldı | Hata |
 | x1 + x2 çok küçük: inv αwt ≤ 0 | Hata |
 | Eksen aralığı çok küçük: cosαwt ≥ 1 | Hata |
 | Eksen aralığından bulunan x1 ya da x2, −1…1,5 dışında (a_d yazılır) | Hata |
@@ -587,6 +638,8 @@ Testlerdeki beklenen değerler programdan bağımsız hesaplanmıştır. Bunlara
 - **Rastgele 300 çift:** yuvarlanma dairesindeki diş kalınlıklarının toplamı bir adıma
   eşittir; pH0/Zε, iki silindirin Hertz basıncıdır; gerekli modül, modül formüllerinin
   verdiği değerdir; mil programı aynı kuvvetleri bulur.
+- **Etki-tepki:** 30 rastgele çiftte pinyon bir mile, çark başka bir mile aktarılır; iki
+  dişliye gelen kuvvetlerin düşey, yatay ve eksenel toplamı 10⁻⁵ (oran) içinde sıfırdır.
 - **Profil:** noktaları takım benzetiminin açtığı dişle 10⁻⁶ rad içinde aynıdır. 60 rastgele çiftte,
   kavrama boyunca dişler birbirine girmez; girişim uyarısı olan çiftte girer.
 - **STEP:** örneklerde katıların hacmi profilden bulunanla 10⁻⁴ (oran) içinde aynıdır; dosya geri
