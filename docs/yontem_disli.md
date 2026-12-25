@@ -334,6 +334,18 @@ Uyarılar kararı değiştirmez. Kodun sonundaki `_1` pinyonu, `_2` çarkı gös
 | NOT | `nonstandard_module` | Verilen modül DIN 780'in 1. serisinde yok |
 | NOT | `reversing_safety` | `reversing: true` ama `safety.root` 2'den küçük verilmiş |
 
+Uyarıların yakalamadığı üç durum:
+
+- **Alttan kesme sınırında girişim.** Girişime yalnız LF ≥ 0 iken bakılır. x, x_min'in en
+  çok 0,02 altındaysa LF eksidir ama alttan kesme uyarısı da verilmez; öteki dişlinin
+  başı temel daireye teğet noktasını geçse bile uyarı çıkmaz. Kavrama oranı bu durumda
+  da kaybolan kısım düşülerek hesaplanır.
+- **εα ≥ 2.** Yε ile ZB/ZD formülleri aynı anda en çok iki diş çiftinin kavradığını
+  kabul eder. αn < 20° ve çok dişli çiftlerde εα 2'yi geçebilir; o zaman sonuç yaklaşıktır.
+- **Elle girilen döküm.** Elle girilen malzemede YX grubu yalnız sert ya da normal olur.
+  mn > 5 mm'de dökme demir için tablodaki adı kullanın ya da YX'i `factors.y_x` ile
+  girin; yoksa YX olması gerekenden büyük çıkar.
+
 ## Hata mı, YETERSİZ mi?
 
 Girdi tutarsızsa ya da böyle bir çift yapılamıyorsa hata verilir. Çift yapılabiliyor
@@ -350,7 +362,7 @@ ama dayanmıyorsa sonuç YETERSİZ'dir.
 | Eksen aralığından bulunan x1 ya da x2, −1…1,5 dışında (a_d yazılır) | Hata |
 | Diş başı dairesi temel dairenin dışına çıkmıyor: da ≤ db | Hata |
 | Diş başı sivri: sa ≤ 0 | Hata |
-| Dişler kesintisiz kavramıyor: εα < 1 | Hata |
+| Profil kavrama oranı εα < 1: düz dişli kesintisiz kavramaz, helis dişlide de yöntem εα ≥ 1 ister | Hata |
 | SF < SFmin ya da SH < SHmin | YETERSİZ |
 | `module_mm: auto` ile serideki hiçbir modül yetmiyor | YETERSİZ |
 | Alttan kesme, girişim, ince diş başı ve öteki uyarılar | Yalnız uyarı |

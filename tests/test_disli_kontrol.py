@@ -32,6 +32,8 @@ def codes(data=DUZ, **fields):
     ({"teeth": [9, 97], "profile_shift": [-1, -1]}, ["Pinyon: diş başı dairesi", "temel dairenin", "büyütün"]),
     ({"teeth": [8, 61], "profile_shift": [1, 0]}, ["Pinyon: diş başı sivri", "sa = -", "küçültün"]),
     ({"teeth": [8, 8]}, ["kesintisiz kavramıyor", "εα = 0,", "< 1", "büyütün"]),
+    ({"teeth": [10, 14], "profile_shift": [0.5, 0.7], "helix_angle_deg": 25, "width_mm": 60},
+     ["εα = 0,968 < 1", "εβ = 2,690 kavramayı sürdürse de", "εα ≥ 1 ister"]),
 ])
 def test_impossible_pairs(fields, messages):
     with pytest.raises(DesignError) as error:

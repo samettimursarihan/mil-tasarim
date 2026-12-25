@@ -181,15 +181,19 @@ def pair_geometry(inp: GearPairInput, module: float) -> Geometry:
     start = max(line - reach[1], mn * l0[0])
     end = min(reach[0], line - mn * l0[1])
     eps_alpha = (end - start) / pet
+    eps_beta = b * math.sin(beta) / (math.pi * mn)
     if eps_alpha < 1:
-        raise DesignError(f"Dişler kesintisiz kavramıyor: profil kavrama oranı εα = {fmt(eps_alpha, 3)} < 1. Diş "
-                          "sayılarını büyütün; x1 + x2'yi, alttan kesme varsa o dişlinin kaydırmasını gözden geçirin.")
+        advice = "Diş sayılarını büyütün; x1 + x2'yi, alttan kesme varsa o dişlinin kaydırmasını gözden geçirin."
+        if eps_alpha + eps_beta >= 1:        # helis dişlide genişlik kavramayı sürdürür, ama formüller εα ≥ 1 ister
+            raise DesignError(f"Profil kavrama oranı εα = {fmt(eps_alpha, 3)} < 1. Helis dişlide εβ = {fmt(eps_beta, 3)} "
+                              f"kavramayı sürdürse de bu hesap yöntemi εα ≥ 1 ister. {advice}")
+        raise DesignError(f"Dişler kesintisiz kavramıyor: profil kavrama oranı εα = {fmt(eps_alpha, 3)} < 1. {advice}")
     return Geometry(
         module=mn, width=b, ratio=u, transverse_module=mt, alpha_t=alpha_t, base_helix=beta_b, reference_distance=a_d,
         center_distance=a, alpha_wt=alpha_wt, virtual_teeth=virtual, x=x, shift_balance=q, tip_shortening=k, d=d, db=db,
         dw=(dw1, u * dw1), da=da, df=df, tooth_height=(da[0] - df[0]) / 2, base_pitch=pet, involute_start=l0,
         tool_limit=lf, line_length=line, tip_reach=reach, contact_start=start, contact_end=end, eps_alpha=eps_alpha,
-        eps_beta=b * math.sin(beta) / (math.pi * mn), eps_alpha_n=eps_alpha / math.cos(beta_b) ** 2,
+        eps_beta=eps_beta, eps_alpha_n=eps_alpha / math.cos(beta_b) ** 2,
         tip_pressure_angle=tip_angle, tip_helix=tip_helix, tip_thickness=thickness,
         x_min=tuple(tool.dedendum - tool.tip_radius * (1 - math.sin(alpha_n))
                     - zi * math.sin(alpha_t) ** 2 / (2 * cos_b) for zi in z))
