@@ -10,9 +10,11 @@ varsayımlarını anlatır. Mil hesabının belgesi [yontem.md](yontem.md) dosya
 - [Yük faktörleri](#yük-faktörleri)
 - [Diş dibi](#diş-dibi)
 - [Gövde](#gövde)
+- [Diş profili](#diş-profili)
 - [Yüzey basıncı](#yüzey-basıncı)
 - [Karar, modül seçimi ve gerekli modül](#karar-modül-seçimi-ve-gerekli-modül)
 - [Uyarılar ve notlar](#uyarılar-ve-notlar)
+- [Çizimler, STEP modeli ve PDF raporu](#çizimler-step-modeli-ve-pdf-raporu)
 - [Hata mı, YETERSİZ mi?](#hata-mı-yetersiz-mi)
 - [Tablolar](#tablolar)
 - [Ders formülleriyle karşılaştırırken](#ders-formülleriyle-karşılaştırırken)
@@ -32,10 +34,22 @@ python -m gear_sizing examples/disli/duz.yaml      # modülü verilmiş düz di�
 python -m gear_sizing examples/disli/helis.yaml    # eksen aralığı verilmiş helis dişli çifti
 python -m gear_sizing examples/disli/modul.yaml    # modülü program seçer
 python -m gear_sizing examples/disli/delikli.yaml  # delikli, feder yuvalı; pinyonun gövdesi ince
+
+python -m gear_sizing examples/disli/delikli.yaml --pdf --step   # çizimler, STEP ve PDF de üretilir
 ```
 
-Rapor terminale yazılır. Çıkış kodu, sonuç YETERSİZ olsa da 0'dır; girdi hatasında
-ve yapılamayan çiftte 1'dir.
+| Seçenek | Üretilen |
+|---|---|
+| yok | Yalnız terminal raporu; dosya yazılmaz |
+| `--output-dir klasör` | Üç çizim (PNG), bu klasöre |
+| `--pdf` | Üç çizim ve `<ad>_rapor.pdf` |
+| `--step` | Üç çizim ve `<ad>_disli.step` (cadquery gerekir) |
+
+`--pdf` ve `--step` için klasör verilmezse dosyalar `cikti` klasörüne yazılır. `<ad>`,
+tasarım dosyasının adıdır.
+
+Çıkış kodu, sonuç YETERSİZ olsa da 0'dır; girdi hatasında ve yapılamayan çiftte 1'dir.
+STEP modeli üretilemezse neden yazılır ve kod 1 olur; istenmişse PDF yine yazılır.
 
 Belgede 1 pinyonu (küçük dişli), 2 çarkı gösterir. Uzunluklar mm, kuvvetler N,
 gerilmeler MPa'dır.
@@ -303,7 +317,28 @@ yuva = b_y·(R + t2) − [½·b_y·√(R² − b_y²/4) + R²·asin(b_y/(2R))]
 ```
 
 b_y yuvanın genişliği, yuva da onun delik dairesinin dışında kalan alanıdır. A, diş
-profilinin çevrelediği alandır. sR ≤ 0 ise kütle hesaplanmaz.
+profilinin çevrelediği alandır ([Diş profili](#diş-profili)). sR ≤ 0 ise kütle
+hesaplanmaz.
+
+## Diş profili
+
+Çizimler, STEP modeli ve kütle aynı profili kullanır. Enine kesitte bir dişin yarısı
+baştan dibe dört parçadır; R yarıçap, ψ diş ekseninden ölçülen açıdır:
+
+| Parça | Yarıçap | Açı |
+|---|---|---|
+| Baş yayı | R = da/2 | 0 … ψ(da/2) |
+| Evolvent | da/2 … R0 = √[(db/2)² + (mn·L0)²] | ψ(R) = (π/2 + 2x·tanαn)/z + inv αt − inv(acos(db/(2R))) |
+| Dip eğrisi | R0 … df/2 | Takımın yuvarlak ucunun açtığı eğri |
+| Dip yayı | R = df/2 | π/z − 2E/z … π/z |
+
+L0, evolventin başladığı yerdir; alttan kesilmiş dişte evolvent ile dip eğrisinin
+kesiştiği noktadır ([Takım](#takım-alttan-kesme-ve-evolventin-başladığı-yer)). A alanı,
+A = z·∮½R²dψ ile bulunur; yalnız dip eğrisinin payı sayısal integraldir.
+
+Kavrama konumunda pinyonun bir dişi çarka, çarkın bir diş boşluğu pinyona bakar.
+Pinyon φ kadar dönünce çark ters yönde φ·z1/z2 döner. Ölçüler boşluksuz olduğu için
+dişlerin iki yanı da değer.
 
 ## Yüzey basıncı
 
@@ -387,6 +422,29 @@ Uyarılar kararı değiştirmez. Kodun sonundaki `_1` pinyonu, `_2` çarkı gös
   boşlukta kalır.
 - **Büyük kavrama oranı.** αn = 20°'de εαn 2'ye ulaşmaz; küçük kavrama açısı ve çok dişle
   ulaşır. Helis dişlide εα değil εαn sayılır.
+
+## Çizimler, STEP modeli ve PDF raporu
+
+**Çizimler.** Seçilen modülle üç PNG yazılır; hiçbir modül yetmiyorsa çizim yoktur.
+
+| Dosya | İçerik |
+|---|---|
+| `<ad>_cift.png` | İki dişli kavrama konumunda, delikleriyle; yuvarlanma daireleri ve eksen aralığı |
+| `<ad>_kavrama.png` | Dişler yuvarlanma noktasında değerken kavrama doğrusu, A–E kavrama bölgesi |
+| `<ad>_dis_dibi.png` | Normal kesitte diş, 30° teğetler, sFn, hFa ve diş başındaki kuvvet |
+
+**STEP modeli.** İki dişli, kavrama konumunda tek dosyadadır: `disli_cifti` montajında
+`pinyon` ve `cark`. Pinyonun ekseni Z'de, çarkınki x = a'dadır; dişliler z = 0…b
+arasındadır. Helis dişlide pinyon sağ, çark sol helistir; genişlik boyunca burulma
+b·tanβ/(d/2)'dir. Delik gerçek silindirdir, feder yuvası +y yönündedir. Eğriler profil
+noktalarından geçen spline'dır (eğri başına 16 nokta). Her dişli tek ve geçerli bir katı
+değilse ya da hacmi A_net·b'den 10⁻⁴'ten (oran) çok sapıyorsa dosya yazılmaz, hata verilir.
+Modül seçilemediyse ya da sR ≤ 0 ise model yoktur. Girişim uyarısı olan çiftte modeldeki
+dişler birbirinin içine girer; bu ayrıca yazılır.
+
+**PDF raporu.** Girdiler, numaralı hesap bölümleri, özet, çizimler, varsayımlar ve
+kaynaklar. `--step` de verildiyse modelin hacim ve kütleleri özete eklenir. Hiçbir modül
+yetmediyse de yazılır; denenen modüllerin tablosu B bölümündedir.
 
 ## Hata mı, YETERSİZ mi?
 
@@ -512,6 +570,10 @@ Testlerdeki beklenen değerler programdan bağımsız hesaplanmıştır. Bunlara
 - **Rastgele 300 çift:** yuvarlanma dairesindeki diş kalınlıklarının toplamı bir adıma
   eşittir; pH0/Zε, iki silindirin Hertz basıncıdır; gerekli modül, modül formüllerinin
   verdiği değerdir; mil programı aynı kuvvetleri bulur.
+- **Profil:** noktaları takım benzetiminin açtığı dişle 10⁻⁶ rad içinde aynıdır. 60 rastgele çiftte,
+  kavrama boyunca dişler birbirine girmez; girişim uyarısı olan çiftte girer.
+- **STEP:** katıların hacmi profilden bulunanla 10⁻⁴ (oran) içinde aynıdır; dosya geri
+  okunup adlar, yerler, delikler ve helis yönleri denetlenir.
 - **Rapor satırları:** rapordaki sayısal satırlar, yazılan sayılardan yeniden hesaplanır.
 
 ## Kaynaklar
