@@ -524,7 +524,8 @@ seri; o da yetmezse sonuç orta seriyle YETERSİZ yazılır.
 4. p ≤ p_em ise UYGUN, değilse YETERSİZ'dir ("yan yüzey basıncı 44,70 > 40 MPa"). Sonuç genel sonuca katılır.
 
 ISO 14 içten merkezlemeyi tanımlar; yandan merkezleme aynı ölçülerle hesaplanır. Göbek federdeki gibi elemana ortalanır ve
-kademenin içinde kalır. Kamalı kademede yatak ya da öbür eleman olamaz; varsa kademe ikiye bölünür.
+kademenin içinde kalır. Kamalı kademede yatak ya da öbür eleman olamaz; varsa kademe ikiye bölünür. İki eleman aynı
+kamaların üstündeyse kademe aralarında bölünür, iki parçaya da aynı dış çapla kamalı mil yazılır.
 
 Kamalı kademede iki çap vardır:
 
@@ -546,9 +547,9 @@ Hesap V. Temiz, Mil-Göbek Bağlantıları'ndan, profiller ISO 14'ten alınmış
 - **Montaj:** Her rulman ve eleman milin en az bir ucundan yerine
   takılabilmelidir. Elemanın oturduğu kademeden mil ucuna kadar o taraftaki
   hiçbir kademe çapı oturma çapından büyük olmamalıdır. Kamalı göbeğin deliği
-  kamaların iç çapındadır; geçeceği kademelerin çapı en çok d olabilir. Yandaki
-  kademe aynı profille kamalı olsa da çapı D sayılır; kamalar uç uca gelse bile göbek o yandan
-  takılmaz kabul edilir. İki taraf da engelliyse sonuç YETERSİZ olur ("monte edilemez"). Raporda ve parça
+  kamaların iç çapındadır; geçeceği kademelerin çapı en çok d olabilir. Aynı profille
+  kamalı kademe göbeğe engel değildir: kamalar aynı hizada açılır, göbek üstünden kayar.
+  İki taraf da engelliyse sonuç YETERSİZ olur ("monte edilemez"). Raporda ve parça
   listesinde her elemanın takılabildiği uç yazılır (sol / sağ / iki uçtan).
   Monte edilemeyen elemanın parça listesindeki durumu da YETERSİZ olur. Rulmanın
   hesap adımlarında "Seçim sonucu: UYGUN; montaj: YETERSİZ" gibi iki sonuç ayrı yazılır.

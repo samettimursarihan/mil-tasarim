@@ -373,6 +373,33 @@ def test_hub_that_cannot_be_mounted():
     assert part_rows(a.sres)[-1][-2:] == ["monte edilemez", "YETERSİZ"]
 
 
+@pytest.mark.parametrize("steps, limits, profiles, sides, overall", [
+    ((42, 42, 48), (40, 40), ("8×36×42", "8×36×42"), ["sol", "sol"], "UYGUN"),
+    ((42, 42, 35), (40, 40), ("8×36×42", "8×36×42"), ["iki uçtan", "iki uçtan"], "UYGUN"),
+    ((48, 42, 42), (40, 40), ("8×42×48", "8×36×42"), ["iki uçtan", None], "YETERSİZ"),  # sağdaki Ø42 kamasız
+    ((40, 42, 48), (40, 40), ("8×36×40", "8×36×42"), ["sol", None], "YETERSİZ"),        # iç çap aynı, profil başka
+    ((32, 32, 36), (40, 20), ("6×28×32", "6×26×32"), ["sol", None], "YETERSİZ"),        # dış çap aynı, profil başka
+])
+def test_hub_slides_over_splines_of_the_same_profile(steps, limits, profiles, sides, overall):
+    """İki dişlisi de kamalı ara mil: kademeler Ø26, 1. dişli, 2. dişli, sağdaki omuz, Ø26. Kamalar aynı profille
+    sürüyorsa iki kademenin sınırında (x = 100) kritik kesit istenmez."""
+    data = design("ara_mil")
+    del data["keys"], data["bearings_design"], data["stiffness"]
+    edges = (-12, 15, 100, 165, 185, 212)
+    data["fatigue"]["steps"] = [{"start_mm": a, "end_mm": b, "diameter_mm": d}
+                                for a, b, d in zip(edges, edges[1:], (26, *steps, 26))]
+    data["fatigue"]["sections"] = [{"name": f"Kesit {x}", "x_mm": x, "notch": "kademe", "beta_k": 1.5}
+                                   for x in (15, 60, 100, 140, 165, 185) if x != 100 or profiles[0] != profiles[1]]
+    data["splines"] = [{"name": f"{i}. dişli kamaları", "location": i, "hub_width_mm": 45, "p_allow_mpa": p}
+                       for i, p in zip((1, 2), limits)]
+    a = analyze(data)
+    gears = [m for m in a.sres.mounting if m.label.endswith("dişli")]
+    assert tuple(s.profile.name for s in a.sres.splines) == profiles
+    assert [m.side for m in gears] == sides and a.overall == overall
+    text = "\n".join(lines_of(print_selection_report, a.inp, a.sres))
+    assert "ancak o da aynı profille kamalıysa geçer." in text
+
+
 def test_hub_width_enters_the_collision_check():
     """Kamalı kademede başka parça olamaz ve göbek kademeye sığar; çakışma listesinde yine de kendi genişliğiyle durur."""
     a = run("iki-kamalı")

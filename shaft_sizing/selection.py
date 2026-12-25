@@ -220,13 +220,16 @@ def analyze_selection(inp: ShaftInput, res: ShaftResult, fres: FatigueResult) ->
     press_fits = select_press_fits(inp, res)
     splines = select_splines(inp)
 
-    # Montaj: kamalı göbeğin deliği kamaların iç çapındadır, öbür parçalarınki kademe çapında
+    # Montaj: kamalı göbeğin deliği kamaların iç çapındadır, öbür parçalarınki kademe çapında. Kamalı göbek
+    # aynı profille kamalı kademenin üstünden de geçer.
     mounting = []
-    bores = {s.element: s.profile.inner for s in splines}
+    profiles = {s.element: s.profile for s in splines}
     for label, x in element_positions(inp):
         idx = seat_step_index(steps, x, label)
-        left, right = mounting_sides(steps, idx, bores.get(label))
-        mounting.append(MountResult(label, x, sorted_steps(steps)[idx].diameter, left, right, bores.get(label)))
+        own = profiles.get(label)
+        bore = None if own is None else own.inner
+        left, right = mounting_sides(steps, idx, bore, tuple(s.seat_index for s in splines if s.profile == own))
+        mounting.append(MountResult(label, x, sorted_steps(steps)[idx].diameter, left, right, bore))
 
     # Çakışma: rulman genişlikleri ve göbek genişlikleri
     spans: list[AxialSpan] = []

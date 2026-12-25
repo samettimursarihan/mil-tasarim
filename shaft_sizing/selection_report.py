@@ -410,12 +410,12 @@ def print_selection_report(inp: ShaftInput, sres: SelectionResult, out: Callable
     _heading(out, "3. Montaj kontrolü")
     out("Koşul: oturma kademesinden mil ucuna kadar o taraftaki hiçbir kademe çapı oturma çapından büyük olmamalı.")
     if sres.splines:
-        out("Kamalı göbeğin deliği kamaların iç çapındadır; geçeceği kademelerin çapı en çok bu kadar olabilir.")
+        out("Kamalı göbeğin deliği kamaların iç çapındadır; daha büyük çaplı kademeden ancak o da aynı profille "
+            "kamalıysa geçer.")
     for m in sres.mounting:
         left = "uygun" if m.from_left else "engel var"
         right = "uygun" if m.from_right else "engel var"
-        # Kamalı mil yokken satır önceki sürümlerdeki gibi kalır ("iki uçtan uçtan")
-        ends = m.side if sres.splines and m.side == SIDE_BOTH else f"{m.side} uçtan"
+        ends = m.side if m.side == SIDE_BOTH else f"{m.side} uçtan"
         result = f"{ends} takılır" if m.side else "monte edilemez → YETERSİZ"
         bore = "" if m.bore is None else f", iç çap {num_mm(m.bore)}"
         out(f"  {m.label:<8} x = {fmt(m.x * MM, 1):>6} mm, Ø{num_mm(m.seat_diameter)}{bore}: "

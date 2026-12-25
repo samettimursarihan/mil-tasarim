@@ -303,6 +303,17 @@ def test_report_contents(design):
     assert "GENEL SONUÇ (TÜM AŞAMALAR): UYGUN" in text
 
 
+def test_part_that_goes_on_from_both_ends():
+    data = design_data()
+    for step in data["fatigue"]["steps"]:
+        step["diameter_mm"] = 30
+    inp, *_, sres = run(data)
+    lines = []
+    print_selection_report(inp, sres, out=lines.append)
+    mounting = [line for line in lines if line.endswith("takılır")]
+    assert len(mounting) == 4 and all(line.endswith("sol uygun, sağ uygun → iki uçtan takılır") for line in mounting)
+
+
 def test_next_standard_length():
     assert next_standard_length(0.02006) == pytest.approx(0.022)
     assert next_standard_length(0.022) == pytest.approx(0.022)
