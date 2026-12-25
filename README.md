@@ -124,11 +124,16 @@ Grafikler sekmesi, ara mil:
 ### Ders ve sınav sorularıyla karşılaştırma
 
 Kaynaklardaki sorular programla çözülüp kaynaktaki cevaplarla karşılaştırıldı:
-26 soruda 90 değer; en büyük fark %0,69.
+33 soruda 108 değer; en büyük fark %0,69.
 Testlerde izin verilen sınır %1'dir ([tests/test_ders_sorulari.py](tests/test_ders_sorulari.py)).
 
 | Kaynak | Soru | Karşılaştırılan büyüklük | En büyük fark (%) |
 |---|---|---|---|
+| Gediktaş | 3.5.1 | presleme kuvveti | 0,00 |
+| Gediktaş | 3.5.2 | yüzey basıncı | 0,02 |
+| Gediktaş | 3.5.3 | yüzey basıncı, kayma momenti, ısıtma sıcaklığı | 0,50 |
+| Gediktaş | 3.5.4 | gerekli basınç, gerekli sıkılık, ısıtma sıcaklığı | 0,38 |
+| Gediktaş | 3.5.10 | yüzey basıncı | 0,02 |
 | Gediktaş | 4.1 | tork, Ft, Fr, yatak tepkileri, moment | 0,12 |
 | Gediktaş | 4.2 | tork, Ft, Fr, moment, eğilme gerilmesi, kayma gerilmesi | 0,16 |
 | Gediktaş | 4.3 | yatak tepkileri, moment | 0,02 |
@@ -149,6 +154,8 @@ Testlerde izin verilen sınır %1'dir ([tests/test_ders_sorulari.py](tests/test_
 | İTÜ Makina Elemanları I | 2. yıliçi 19.12.2005, soru 5 | rijitlik, birinci kritik devir | 0,02 |
 | İTÜ Makina Elemanları I | final 12.08.2011, soru 5 | gerekli C | 0,00 |
 | İTÜ Makina Elemanları I | final 07.08.2009, soru 5 | ömür | 0,00 |
+| İTÜ Makina Elemanları I | çözümlü soru, kren tekeri | gerekli basınç, gerekli sıkılık, göbeğin kaldırdığı basınç, ısıtma sıcaklığı | 0,27 |
+| İTÜ Makina Elemanları I | çözümlü soru, küçük dişli | tork, gerekli basınç, gerekli sıkılık | 0,10 |
 | İTÜ Mekanik Titreşimler | 1. vize, soru 9 | birinci kritik devir | 0,11 |
 | İTÜ Mekanik Titreşimler | 2. vize 09.12.2013, soru 1 | birinci kritik devir | 0,00 |
 | İTÜ Mekanik Titreşimler | 1. vize, soru 3 | rijitlik, doğal frekans | 0,09 |

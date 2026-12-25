@@ -210,6 +210,11 @@ def shaft_equivalent_stress(pressure: float, diameter: float, load: SeatLoad | N
                       torsion_equivalent_stress(c.torque, diameter))
 
 
+def mounting_temperature(interference: float, diameter: float, expansion: float) -> float:
+    """Takma boşluğu d/1000 ile göbeğin ısıtılacağı sıcaklık: t = 20 + (U + d/1000)/(α_G·d) [°C]."""
+    return ROOM_TEMPERATURE + (interference + diameter / 1000.0) / (expansion * diameter)
+
+
 def _safety(limit: float, stress: float) -> float:
     return limit / stress if stress > 0 else math.inf
 
@@ -270,7 +275,7 @@ def select_press_fit(spec: PressFitInput, x: float, torque: float, axial: float,
             slip_safety=area * mu * p_min / force, z_max=z_max, p_max=p_max,
             hub_stress=hub, hub_safety=_safety(spec.hub_yield, hub),
             shaft_stress=solid, shaft_safety=_safety(shaft.yield_strength, solid), shaft_load=weakest,
-            temperature=ROOM_TEMPERATURE + (u_max + d / 1000.0) / (spec.hub_expansion * d),
+            temperature=mounting_temperature(u_max, d, spec.hub_expansion),
             press_force=area * mu * p_max)
 
     candidates = tuple(candidate(name, lower) for name, lower in zip(FITS, zone.lower) if lower is not None)

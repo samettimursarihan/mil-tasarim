@@ -26,8 +26,16 @@ from shaft_sizing.bearings import (
 from shaft_sizing.calculations import analyze_loads, analyze_shaft, torque_at
 from shaft_sizing.fatigue import mean_equivalent_stress, pre_diameter
 from shaft_sizing.input_loader import parse_input
-from shaft_sizing.models import BearingSpec, PointForce, PointTorque, ShaftStep
+from shaft_sizing.models import BearingSpec, PointForce, PointTorque, PressFitInput, ShaftStep
 from shaft_sizing.pipeline import Analysis
+from shaft_sizing.press_fit import (
+    ROOM_TEMPERATURE,
+    ShaftMaterial,
+    compliance,
+    hub_equivalent_stress,
+    mounting_temperature,
+    select_press_fit,
+)
 from shaft_sizing.stiffness import build_beam, natural_frequencies, solve_deflection, twist_segments
 
 REL = 0.01
@@ -371,6 +379,73 @@ def mukavemet_dort_tork():
         tau = mean_equivalent_stress(t, diameter / 1e3) / math.sqrt(3)
         values += [("tork", t, torque), ("kayma gerilmesi", tau / 1e6, shear)]
     return values
+
+
+# ------------------------------------------------------------------ sıkı geçme
+
+def press_fit(d, hub_outer, b, friction, k, torque, roughness_loss=0.0):
+    """Düz milde sıkı geçme; ölçüler mm, pürüz kaybı µm. Çelik göbek."""
+    rz = roughness_loss / 0.8 * 1e-6
+    spec = PressFitInput("Geçme", 1, b / 1e3, hub_outer / 1e3, friction, k, hub_yield=335e6, rz_shaft=rz, rz_hub=0.0)
+    return select_press_fit(spec, 0.0, torque, 0.0, (ShaftStep(-0.5, 0.5, d / 1e3),), ShaftMaterial(335e6))
+
+
+def fit_pressure(z, d, hub_outer, e_hub=210, nu_hub=0.3):
+    """z [µm] sıkılıktaki yüzey basıncı [MPa]; mil çelik."""
+    return z * 1e-6 / (d / 1e3 * compliance(d / hub_outer, e_hub * 1e9, nu_hub, 210e9)) / 1e6
+
+
+def heating(u, d, expansion):
+    """u [µm] sıkılık için göbeğin sıcaklığı [°C]; ortam 20 °C."""
+    return mounting_temperature(u * 1e-6, d / 1e3, expansion * 1e-6)
+
+
+@question(GEDIKTAS, "3.5.1")
+def gediktas_3_5_1():
+    p = press_fit(40, 80, 50, 0.12, 1.4, 275)      # göbek dış çapı bu kuvveti etkilemez
+    return [("presleme kuvveti", p.p_required * math.pi * 0.040 * 0.050 * 0.12, 19250)]
+
+
+@question(GEDIKTAS, "3.5.2")
+def gediktas_3_5_2():
+    return [("yüzey basıncı", fit_pressure(18, 100, 160), 11.52)]
+
+
+@question(GEDIKTAS, "3.5.3")
+def gediktas_3_5_3():
+    p = fit_pressure(38, 50, 110, e_hub=100, nu_hub=0.25)
+    slip_torque = 0.1 * p * 1e6 * math.pi * 0.050 * 0.075 * 0.050 / 2
+    return [("yüzey basıncı", p, 36.3), ("kayma momenti", slip_torque, 1069),
+            ("ısıtma sıcaklığı", heating(65, 50, 10) - ROOM_TEMPERATURE, 230)]
+
+
+@question(GEDIKTAS, "3.5.4")
+def gediktas_3_5_4():
+    p = press_fit(45, 80, 65, 0.1, 1.6, 300)
+    return [("gerekli basınç", p.p_required / 1e6, 23.2), ("gerekli sıkılık", p.z_required * 1e6, 14.5),
+            ("ısıtma sıcaklığı", heating(50, 45, 12) - ROOM_TEMPERATURE, 176)]
+
+
+@question(GEDIKTAS, "3.5.10")
+def gediktas_3_5_10():
+    return [("yüzey basıncı", fit_pressure(369, 400, 600), 53.8)]
+
+
+@question(ELEMANLAR, "çözümlü soru, kren tekeri")
+def elemanlar_kren_tekeri():
+    p = press_fit(60, 200, 90, 0.15, 3, 540, roughness_loss=20)
+    allowed = 370 / 1.3 / hub_equivalent_stress(1.0, 60 / 200)
+    return [("gerekli basınç", p.p_required / 1e6, 21.22), ("gerekli sıkılık", p.z_required * 1e6, 13.3),
+            ("gerekli sıkılık", p.u_required * 1e6, 33.3), ("göbeğin kaldırdığı basınç", allowed, 149.73),
+            ("ısıtma sıcaklığı", heating(85, 60, 11), 240)]
+
+
+@question(ELEMANLAR, "çözümlü soru, küçük dişli")
+def elemanlar_kucuk_disli():
+    torque = analyze(15, 1200, (0, 100), 50, 150, coupling_x=100).res.torque
+    p = press_fit(75, 125, 60, 0.13, 2, torque, roughness_loss=10)
+    return [("tork", torque, 119.37), ("gerekli basınç", p.p_required / 1e6, 3.464),
+            ("gerekli sıkılık", p.z_required * 1e6, 3.87), ("gerekli sıkılık", p.u_required * 1e6, 13.87)]
 
 
 # ------------------------------------------------------------------ testler ve README tablosu
