@@ -39,6 +39,7 @@ NO_BORE = "Deliği girilmeyen dişli ({}) dolu gövdeli sayılır, gövdesi dene
 PLAIN_DISC = "Kütle, gövdesi boşaltılmamış (düz disk) dişli içindir."
 RIGID_SHAFT = "KHβ = 1,25 rijit mil ve yatak içindir; esnek milde ya da konsol dişlide factors.kh_beta girin."
 NO_LUBRICATION = "Yağ ve yüzey pürüzlülüğü girilmedi: ZL = ZV = ZR = 1."
+NO_MODULE = "Serideki hiçbir modül yetmiyor."
 OUT_OF_SCOPE = ("Kapsam dışı: iç dişli, konik dişli, sonsuz vida, planet dişli; yenme (scuffing), aşınma ve ısınma "
                 "hesaplanmaz.")
 
@@ -49,7 +50,7 @@ def _deg(angle: float, digits: int = 4) -> str:
     return f"{fmt(math.degrees(angle), digits)}°"
 
 
-def _exact_deg(angle: float) -> str:
+def exact_deg(angle: float) -> str:
     """Girilen açı, gereksiz sıfır yazmadan."""
     return f"{plain(round(math.degrees(angle), 6))}°"
 
@@ -64,12 +65,18 @@ def _heading(out: Out, text: str) -> None:
     out("-" * len(text))
 
 
+class JoinedLine(str):
+    """Üstündekinden ayrılmayan satır (tablo satırı, formülün altındaki sayılar); PDF'te sayfa bununla başlamaz."""
+    joined = True
+
+
 def _table(out: Out, rows: Sequence[Sequence[str]], left: int = 1) -> None:
     """Sütunları hizalı tablo; ilk `left` sütun sola, ötekiler sağa dayalı."""
     widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
-    for row in rows:
+    for number, row in enumerate(rows):
         cells = [c.ljust(w) if i < left else c.rjust(w) for i, (c, w) in enumerate(zip(row, widths))]
-        out("  ".join(cells).rstrip())
+        text = "  ".join(cells).rstrip()
+        out(JoinedLine(text) if number else text)
 
 
 def _formula(out: Out, name: str, formula: str, *steps: str, indent: str = "") -> None:
@@ -84,7 +91,7 @@ def _pair_steps(out: Out, name: str, formula: str, steps: Sequence[str], indent:
     out(f"{indent}{name} = {formula}")
     width = max(map(len, GEAR_NAMES))
     for gear, step in zip(GEAR_NAMES, steps):
-        out(f"{indent}  {gear.ljust(width)}: {step}")
+        out(JoinedLine(f"{indent}  {gear.ljust(width)}: {step}"))
 
 
 # ------------------------------------------------------------------ girdiler
@@ -125,9 +132,9 @@ def body_text(inp: GearPairInput, i: int) -> str:
 def _print_inputs(inp: GearPairInput, out: Out) -> None:
     load = f"Güç P = {plain(inp.power_kw)} kW" if inp.torque is None else f"Pinyondaki tork T1 = {plain(inp.torque / 1e3)} N·m"
     out(f"{load}, pinyonun devri n1 = {plain(inp.speed_rpm)} d/dk")
-    kind = "düz dişli" if inp.helix_angle == 0 else f"helis dişli, β = {_exact_deg(inp.helix_angle)}"
+    kind = "düz dişli" if inp.helix_angle == 0 else f"helis dişli, β = {exact_deg(inp.helix_angle)}"
     out(f"Diş sayıları: z1 = {inp.teeth[0]} (pinyon), z2 = {inp.teeth[1]} (çark); {kind}; "
-        f"αn = {_exact_deg(inp.pressure_angle)}; kalite {inp.quality} (DIN 3961)")
+        f"αn = {exact_deg(inp.pressure_angle)}; kalite {inp.quality} (DIN 3961)")
     module = "modülü program seçer" if inp.module is None else f"mn = {plain(inp.module)} mm"
     width = f"b = {plain(inp.width)} mm" if inp.width_ratio is None else f"genişlik oranı ψ = b/(π·mn) = {plain(inp.width_ratio)}"
     out(f"Modül ve genişlik: {module}, {width}")
@@ -138,8 +145,8 @@ def _print_inputs(inp: GearPairInput, out: Out) -> None:
         out(f"Eksen aralığı a = {plain(inp.center_distance)} mm (girildi); profil kaydırma bundan hesaplanır, {share}")
     e = tool_tip_half_width(inp.pressure_angle, inp.tool.dedendum, inp.tool.tip_radius)
     out(f"Takım: hf = {plain(inp.tool.dedendum)}, ρf = {plain(inp.tool.tip_radius)} (mn'in katı)")
-    out(f"  E = π/4 − hf·tan(αn) − (1 − sin(αn))·ρf/cos(αn) = π/4 − {plain(inp.tool.dedendum)}·tan({_exact_deg(inp.pressure_angle)}) "
-        f"− (1 − sin({_exact_deg(inp.pressure_angle)}))·{plain(inp.tool.tip_radius)}/cos({_exact_deg(inp.pressure_angle)}) = "
+    out(f"  E = π/4 − hf·tan(αn) − (1 − sin(αn))·ρf/cos(αn) = π/4 − {plain(inp.tool.dedendum)}·tan({exact_deg(inp.pressure_angle)}) "
+        f"− (1 − sin({exact_deg(inp.pressure_angle)}))·{plain(inp.tool.tip_radius)}/cos({exact_deg(inp.pressure_angle)}) = "
         f"{fmt(e, 5)}")
     for name, material in zip(NAMES, inp.materials):
         out(f"{name}: {material_text(material)}")
@@ -197,7 +204,7 @@ def _print_selection(design: GearDesign, out: Out) -> None:
         out("b = ψ·π·mn, tam mm'ye yukarı yuvarlanır.")
     _table(out, [candidate_columns(design.inp), *candidate_rows(design)], left=0)
     if design.result is None:
-        out("Serideki hiçbir modül yetmiyor.")
+        out(NO_MODULE)
     else:
         out(f"Seçilen modül: mn = {plain(design.result.module)} mm. Bundan sonraki bölümler bu modülle.")
 
@@ -225,7 +232,7 @@ def geometry_rows(inp: GearPairInput, r: GearPairResult) -> list[list[str]]:
 
 
 def _print_geometry(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
-    mn, alpha, beta = plain(r.module), _exact_deg(inp.pressure_angle), _exact_deg(inp.helix_angle)
+    mn, alpha, beta = plain(r.module), exact_deg(inp.pressure_angle), exact_deg(inp.helix_angle)
     z1, z2 = inp.teeth
     z_sum, x_sum = z1 + z2, r.x[0] + r.x[1]
     inv_t, inv_wt = involute(r.alpha_t), involute(r.alpha_wt)
@@ -299,8 +306,8 @@ def _print_mass(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
 # ------------------------------------------------------------------ diş kontrolleri
 
 def _print_checks(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
-    mn, tool, alpha = plain(r.module), inp.tool, _exact_deg(inp.pressure_angle)
-    beta, at, awt = _exact_deg(inp.helix_angle), _deg(r.alpha_t), _deg(r.alpha_wt)
+    mn, tool, alpha = plain(r.module), inp.tool, exact_deg(inp.pressure_angle)
+    beta, at, awt = exact_deg(inp.helix_angle), _deg(r.alpha_t), _deg(r.alpha_wt)
     codes = {n.code for n in r.notices}
 
     out("Alttan kesme:")
@@ -389,7 +396,7 @@ def _print_rim(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
 # ------------------------------------------------------------------ kuvvetler
 
 def _print_forces(inp: GearPairInput, r: GearPairResult, out: Out) -> None:
-    beta, awt, t1 = _exact_deg(inp.helix_angle), _deg(r.alpha_wt), _sig(r.torque, 7)
+    beta, awt, t1 = exact_deg(inp.helix_angle), _deg(r.alpha_wt), _sig(r.torque, 7)
     out(f"v = π·d1·n1/60000 = π·{fmt(r.d[0], 4)}·{plain(inp.speed_rpm)}/60000 = {_sig(r.speed)} m/s")
     out(f"Ft = 2T1/d1 = 2·{t1}/{fmt(r.d[0], 4)} = {_sig(r.ft, 6)} N (taksimat dairesinde; mukavemet hesabı bunu kullanır)")
     out(f"Ftw = 2T1/dw1 = 2·{t1}/{fmt(r.dw[0], 4)} = {_sig(r.ft_w, 6)} N (yuvarlanma dairesinde; mile etkiyen)")
@@ -513,7 +520,7 @@ def _print_rim_factor(r: GearPairResult, out: Out) -> None:
 
 
 def _print_root(inp: GearPairInput, r: GearPairResult, src: dict[str, str], out: Out) -> None:
-    mn, tool, an = plain(r.module), inp.tool, _exact_deg(inp.pressure_angle)
+    mn, tool, an = plain(r.module), inp.tool, exact_deg(inp.pressure_angle)
     hf, rf = plain(tool.dedendum), plain(tool.tip_radius)
     e = tool_tip_half_width(inp.pressure_angle, tool.dedendum, tool.tip_radius)
     out("Kesit: diş eksenine 30° eğimli teğetin diş dibi eğrisine değdiği yer. Uzunluklar mn'in katı.")
@@ -616,7 +623,7 @@ def _print_lubrication_factors(inp: GearPairInput, r: GearPairResult, src: dict[
 
 
 def _print_flank(inp: GearPairInput, r: GearPairResult, src: dict[str, str], out: Out) -> None:
-    at, awt, bb, beta = _deg(r.alpha_t), _deg(r.alpha_wt), _deg(r.base_helix), _exact_deg(inp.helix_angle)
+    at, awt, bb, beta = _deg(r.alpha_t), _deg(r.alpha_wt), _deg(r.base_helix), exact_deg(inp.helix_angle)
     m1, m2 = inp.materials
     _formula(out, "ZH", "√[2·cos(βb)·cos(αwt)/(cos²(αt)·sin(αwt))]",
              f"√[2·cos({bb})·cos({awt})/(cos({at})²·sin({awt}))] = {fmt(r.z_h, 4)} (hesaplandı)")

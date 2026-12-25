@@ -1,0 +1,260 @@
+================================================================
+DİŞLİ ÇİFTİ HESABI (diş dibi ve yüzey basıncı)
+================================================================
+Güç P = 15 kW, pinyonun devri n1 = 1460 d/dk
+Diş sayıları: z1 = 20 (pinyon), z2 = 61 (çark); düz dişli; αn = 20°; kalite 8 (DIN 3961)
+Modül ve genişlik: mn = 3 mm, b = 30 mm
+Profil kaydırma: x1 = 0, x2 = 0
+Takım: hf = 1,25, ρf = 0,375 (mn'in katı)
+  E = π/4 − hf·tan(αn) − (1 − sin(αn))·ρf/cos(αn) = π/4 − 1,25·tan(20°) − (1 − sin(20°))·0,375/cos(20°) = 0,06786
+Pinyon: 16MnCr5: sementasyon çeliği; σFM = 620…1000 MPa, alt sınır 620 MPa; pHlim = 1300…1500 MPa, alt sınır 1300 MPa (tablodan); E = 206 GPa, ν = 0,3, ρ = 7850 kg/m³; sertleştirilmiş, YX grubu sert
+Çark: 16MnCr5: sementasyon çeliği; σFM = 620…1000 MPa, alt sınır 620 MPa; pHlim = 1300…1500 MPa, alt sınır 1300 MPa (tablodan); E = 206 GPa, ν = 0,3, ρ = 7850 kg/m³; sertleştirilmiş, YX grubu sert
+KA = 1,25 (tablodan: elektrik motoru, hafif darbeli iş makinesi)
+Hedef emniyet: SFmin = 1,4, SHmin = 1,2; dişler tek yönde zorlanıyor
+
+1. Tork ve hız
+--------------
+T1 = 60·10⁶·P/(2π·n1)
+   = 60·10⁶·15/(2π·1460) = 98109,21 N·mm = 98,10921 N·m
+u = z2/z1 = 61/20 = 3,05000
+n2 = n1/u = 1460/3,05000 = 478,689 d/dk
+T2 = T1·u = 98,10921·3,05000 = 299,233 N·m (kayıpsız)
+
+2. Geometri
+-----------
+mt = mn/cos(β) = 3/cos(0°) = 3,00000 mm
+αt = atan(tan(αn)/cos(β)) = atan(tan(20°)/cos(0°)) = 20,0000°
+βb = asin(sin(β)·cos(αn)) = asin(sin(0°)·cos(20°)) = 0,0000°
+a_d = (z1 + z2)·mt/2 = (20 + 61)·3,00000/2 = 121,5000 mm
+inv(α) = tan(α) − α (α radyan)
+inv(αwt) = inv(αt) + 2(x1 + x2)·tan(αn)/(z1 + z2)
+         = inv(20,0000°) + 2·(0,0000 + 0,0000)·tan(20°)/(20 + 61) = 0,0149044 → αwt = 20,0000°
+a = a_d·cos(αt)/cos(αwt) = 121,5000·cos(20,0000°)/cos(20,0000°) = 121,5000 mm
+k: diş başı kısaltması; profil kaydırmalı çiftte diş başı boşluğunu korur (mn'in katı)
+k = x1 + x2 − (a − a_d)/mn = 0,00000 + 0,00000 − (121,5000 − 121,5000)/3 = 0,00000
+
+Büyüklük                    Formül                Pinyon     Çark
+Diş sayısı z                –                         20       61
+Profil kaydırma x           –                     0,0000   0,0000
+Eşdeğer diş sayısı zn       z/(cos²βb·cosβ)      20,0000  61,0000
+Taksimat dairesi d [mm]     z·mt                  60,000  183,000
+Temel daire db [mm]         d·cos(αt)             56,382  171,964
+Yuvarlanma dairesi dw [mm]  2a/(u + 1); u·dw1     60,000  183,000
+Diş başı dairesi da [mm]    d + 2mn·(1 + x − k)   66,000  189,000
+Diş dibi dairesi df [mm]    d − 2mn·(hf − x)      52,500  175,500
+Diş yüksekliği h [mm]       (da − df)/2            6,750    6,750
+
+Kütle: m = ρ·b·A_net/10⁹, A_net = A (gövdesi boşaltılmamış dişli; alanlar mm²)
+  A, diş profilinin çevrelediği enine kesit alanıdır: baş yayı, evolvent, dip eğrisi (sayısal) ve dip yayı
+  Pinyon: A = 2783,482
+    m = 7850·30·2783,482/10⁹ = 0,65551 kg
+  Çark: A = 26196,96
+    m = 7850·30·26196,96/10⁹ = 6,1694 kg
+
+3. Diş kontrolleri
+------------------
+Alttan kesme:
+  x_min = hf − ρf·(1 − sin(αn)) − z·sin²(αt)/(2·cos(β))
+    pinyon: 1,25 − 0,375·(1 − sin(20°)) − 20·sin(20,0000°)²/(2·cos(0°)) = -0,1665; x = 0,0000 → uygun
+    çark  : 1,25 − 0,375·(1 − sin(20°)) − 61·sin(20,0000°)²/(2·cos(0°)) = -2,5646; x = 0,0000 → uygun
+Diş başı kalınlığı:
+  αat = acos(db/da), tan(βa) = tan(β)·da/d
+  sat = da·[(π/2 + 2x·tan(αn))/z + inv(αt) − inv(αat)], sa = sat·cos(βa)
+  Pinyon: αat = acos(56,3816/66,0000) = 31,32126°
+    βa = atan(tan(0°)·66,0000/60,0000) = 0,0000°
+    sat = 66,0000·[(π/2 + 2·0,00000·tan(20°))/20 + 0,0149044 − 0,0618587] = 2,0846 mm
+    sa = 2,0846·cos(0,0000°) = 2,0846 mm; sınır 0,4·mn = 0,4·3 = 1,2000 mm → uygun
+  Çark: αat = acos(171,9637/189,0000) = 24,51384°
+    βa = atan(tan(0°)·189,0000/183,0000) = 0,0000°
+    sat = 189,0000·[(π/2 + 2·0,00000·tan(20°))/61 + 0,0149044 − 0,0281708] = 2,3595 mm
+    sa = 2,3595·cos(0,0000°) = 2,3595 mm; sınır 0,4·mn = 0,4·3 = 1,2000 mm → uygun
+Kavrama oranı (uzaklıklar kavrama doğrusunda, pinyonun temel daireye teğet noktası N1'den):
+  pet = π·mt·cos(αt) = π·3,00000·cos(20,0000°) = 8,8564 mm
+  Y = N1N2 = a·sin(αwt) = 121,5000·sin(20,0000°) = 41,5554 mm
+  L = √[(da/2)² − (db/2)²]
+    pinyon: √[(66,0000/2)² − (56,3816/2)²] = 17,1546 mm
+    çark  : √[(189,0000/2)² − (171,9637/2)²] = 39,2093 mm
+  L0: evolventin başladığı yer (mn'in katı); LF = r·sin(αt) − [hf − x − ρf·(1 − sin(αn))]/sin(αt), r = z/(2·cos(β))
+  LF1 = 20/(2·cos(0°))·sin(20,0000°) − [1,25 − 0,00000 − 0,375·(1 − sin(20°))]/sin(20,0000°) = 0,4869 → L01 = LF1
+  LF2 = 61/(2·cos(0°))·sin(20,0000°) − [1,25 − 0,00000 − 0,375·(1 − sin(20°))]/sin(20,0000°) = 7,4983 → L02 = LF2
+  sA = max(Y − L2; mn·L01) = max(41,5554 − 39,2093; 3·0,4869) = 2,3462 mm
+  sE = min(L1; Y − mn·L02) = min(17,1546; 41,5554 − 3·7,4983) = 17,1546 mm
+  εα = (sE − sA)/pet = (17,1546 − 2,3462)/8,8564 = 1,6721
+  εβ = b·sin(β)/(π·mn) = 30·sin(0°)/(π·3) = 0,0000
+  εαn = εα/cos²(βb) = 1,6721/cos(0,0000°)² = 1,6721
+  εα + εβ = 1,6721 + 0,0000 = 1,6721 ≥ 1,1 → uygun
+Girişim: öteki dişlinin başı, dişi açan takımdan daha derine inmemeli; Y − L_öteki ≥ mn·LF
+  pinyon: Y − L2 = 41,5554 − 39,2093 = 2,3462 mm; mn·LF1 = 3·0,4869 = 1,4606 mm → uygun
+  çark  : Y − L1 = 41,5554 − 17,1546 = 24,4009 mm; mn·LF2 = 3·7,4983 = 22,4949 mm → uygun
+
+4. Kuvvetler ve mil hesabına girilecek değerler
+-----------------------------------------------
+v = π·d1·n1/60000 = π·60,0000·1460/60000 = 4,5867 m/s
+Ft = 2T1/d1 = 2·98109,21/60,0000 = 3270,31 N (taksimat dairesinde; mukavemet hesabı bunu kullanır)
+Ftw = 2T1/dw1 = 2·98109,21/60,0000 = 3270,31 N (yuvarlanma dairesinde; mile etkiyen)
+Fr = Ftw·tan(αwt) = 3270,31·tan(20,0000°) = 1190,29 N
+Fa = Ft·tan(β) = 3270,31·tan(0°) = 0 N
+Fn = √(Ftw² + Fr² + Fa²) = √(3270,31² + 1190,29² + 0²) = 3480,19 N
+Yuvarlanma dairesindeki açılar:
+  βw = atan(tan(β)·dw1/d1) = atan(tan(0°)·60,0000/60,0000) = 0,0000°
+  αwn = atan(tan(αwt)·cos(βw)) = atan(tan(20,0000°)·cos(0,0000°)) = 20,0000°
+Mil hesabına (shaft_sizing) bu değerleri girin; aynı Ft, Fr ve Fa bulunur:
+  Mil tasarımındaki alan   Pinyon      Çark
+  pitch_diameter_mm       60,0000  183,0000
+  pressure_angle_deg      20,0000   20,0000
+  helix_angle_deg          0,0000    0,0000
+
+5. Yük faktörleri (ISO 6336-1, C yöntemi)
+-----------------------------------------
+KA = 1,25 (tablodan)
+w = KA·Ft/b = 1,25·3270,31/30 = 136,263 N/mm
+KV (hesaplandı):
+  xv = (v·z1/100)·√[u²/(1 + u²)] = (4,5867·20/100)·√[3,05000²/(1 + 3,05000²)] = 0,87169
+  K3 = max(1; 2,071 − 0,357·xv) = max(1; 2,071 − 0,357·0,87169) = 1,7598
+  KV_düz = 1 + [Kd/max(w; 100) + 0,0193]·xv·K3, Kd = 26,8 (kalite 8)
+         = 1 + [26,8/max(136,263; 100) + 0,0193]·0,87169·1,7598 = 1,3313
+  düz dişlide KV = KV_düz = 1,3313
+KHβ = 1,25 (varsayılan)
+KFβ = KHβ^N (hesaplandı), N = g²/(1 + g + g²), g = b/h, en az 3
+  g = max(30/6,7500; 3) = max(4,4444; 3) = 4,4444
+  N = 4,4444²/(1 + 4,4444 + 4,4444²) = 0,7839
+  KFβ = 1,25^0,7839 = 1,1912
+Yε = 0,25 + 0,75/εαn = 0,25 + 0,75/1,6721 = 0,6985 (hesaplandı)
+Zε = √[(4 − εα)/3·(1 − εβ) + εβ/εα] = √[(4 − 1,6721)/3·(1 − 0,0000) + 0,0000/1,6721] = 0,8809 (hesaplandı)
+KHα ve KFα tablodan: w ≥ 100 N/mm, kalite 8, düz dişli
+KHα = 1,1 (tablodan)
+KFα = 1,1 (tablodan)
+
+6. Diş dibi (DIN 3990-3, kuvvet diş başında)
+--------------------------------------------
+Kesit: diş eksenine 30° eğimli teğetin diş dibi eğrisine değdiği yer. Uzunluklar mn'in katı.
+  G = ρf − hf + x,  H = (2/zn)·(π/2 − E) − π/3,  θ = (2G/zn)·tan(θ) − H (yinelemeyle)
+  sFn = zn·sin(π/3 − θ) + √3·(G/cos(θ) − ρf),  ρF = ρf + 2G²/[cos(θ)·(zn·cos²(θ) − 2G)]
+  dan = zn + (da − d)/mn,  αan = acos(zn·cos(αn)/dan)
+  γa = (π/2 + 2x·tan(αn))/zn + inv(αn) − inv(αan),  αF = αan − γa
+  hFa = ½·[(cos(γa) − sin(γa)·tan(αF))·dan − zn·cos(π/3 − θ) − (G/cos(θ) − ρf)]
+  YFa = 6·hFa·cos(αF)/(sFn²·cos(αn))
+  La = sFn/hFa,  qs = sFn/(2ρF),  YSa = (1,2 + 0,13·La)·qs^[1/(1,21 + 2,3/La)]
+Pinyon:
+  G = 0,375 − 1,25 + 0,00000 = -0,87500
+  H = (2/20,0000)·(π/2 − 0,06786) − π/3 = -0,89690
+  θ = (2·(-0,87500)/20,0000)·tan(46,1669°) − (-0,89690) = 0,80576 rad = 46,1669°
+  sFn = 20,0000·sin(π/3 − 0,80576) + √3·((-0,87500)/cos(46,1669°) − 0,375) = 1,9440
+  ρF = 0,375 + 2·(-0,87500)²/[cos(46,1669°)·(20,0000·cos(46,1669°)² − 2·(-0,87500))] = 0,5699
+  dan = 20,0000 + (66,0000 − 60,0000)/3 = 22,0000
+  αan = acos(20,0000·cos(20°)/22,0000) = 31,3213°
+  γa = (π/2 + 2·0,00000·tan(20°))/20,0000 + inv(20°) − inv(31,3213°) = 0,03159 rad = 1,8097°
+  αF = 31,3213° − 1,8097° = 29,5115°
+  hFa = 0,5·[(cos(1,8097°) − sin(1,8097°)·tan(29,5115°))·22,0000 − 20,0000·cos(π/3 − 0,80576) − ((-0,87500)/cos(46,1669°) − 0,375)] = 1,9071
+  YFa = 6·1,9071·cos(29,5115°)/(1,9440²·cos(20°)) = 2,8040 (hesaplandı)
+  La = 1,9440/1,9071 = 1,0194
+  qs = 1,9440/(2·0,5699) = 1,7055
+  YSa = (1,2 + 0,13·1,0194)·1,7055^[1/(1,21 + 2,3/1,0194)] = 1,5544 (hesaplandı)
+Çark:
+  G = 0,375 − 1,25 + 0,00000 = -0,87500
+  H = (2/61,0000)·(π/2 − 0,06786) − π/3 = -0,99792
+  θ = (2·(-0,87500)/61,0000)·tan(54,8428°) − (-0,99792) = 0,95719 rad = 54,8428°
+  sFn = 61,0000·sin(π/3 − 0,95719) + √3·((-0,87500)/cos(54,8428°) − 0,375) = 2,2017
+  ρF = 0,375 + 2·(-0,87500)²/[cos(54,8428°)·(61,0000·cos(54,8428°)² − 2·(-0,87500))] = 0,4960
+  dan = 61,0000 + (189,0000 − 183,0000)/3 = 63,0000
+  αan = acos(61,0000·cos(20°)/63,0000) = 24,5138°
+  γa = (π/2 + 2·0,00000·tan(20°))/61,0000 + inv(20°) − inv(24,5138°) = 0,01248 rad = 0,7153°
+  αF = 24,5138° − 0,7153° = 23,7985°
+  hFa = 0,5·[(cos(0,7153°) − sin(0,7153°)·tan(23,7985°))·63,0000 − 61,0000·cos(π/3 − 0,95719) − ((-0,87500)/cos(54,8428°) − 0,375)] = 1,8949
+  YFa = 6·1,8949·cos(23,7985°)/(2,2017²·cos(20°)) = 2,2837 (hesaplandı)
+  La = 2,2017/1,8949 = 1,1619
+  qs = 2,2017/(2·0,4960) = 2,2194
+  YSa = (1,2 + 0,13·1,1619)·2,2194^[1/(1,21 + 2,3/1,1619)] = 1,7347 (hesaplandı)
+Yβ = 1 − min(εβ; 1)·β°/120 = 1 − min(0,0000; 1)·0/120 = 1,0000 (hesaplandı)
+σF0 = Ft/(b·mn)·YFa·YSa·Yε·Yβ
+  pinyon: 3270,31/(30·3)·2,8040·1,5544·0,6985·1,0000 = 110,63 MPa
+  çark  : 3270,31/(30·3)·2,2837·1,7347·0,6985·1,0000 = 100,56 MPa
+σF = σF0·KA·KV·KFβ·KFα
+  pinyon: 110,63·1,25·1,3313·1,1912·1,1 = 241,24 MPa
+  çark  : 100,56·1,25·1,3313·1,1912·1,1 = 219,26 MPa
+YX, boyut faktörü (hesaplandı):
+  pinyon: YX = 1 (mn ≤ 5 mm)
+  çark  : YX = 1 (mn ≤ 5 mm)
+YNT = 1 (varsayılan)
+YδrelT = 1 (varsayılan)
+YRrelT = 1 (varsayılan)
+σF_em = σFM/SFmin·YNT·YδrelT·YRrelT·YX
+  pinyon: 620/1,4·1·1·1·1 = 442,86 MPa
+  çark  : 620/1,4·1·1·1·1 = 442,86 MPa
+SF = SFmin·σF_em/σF
+  pinyon: 1,4·442,86/241,24 = 2,5701 ≥ 1,4 → UYGUN
+  çark  : 1,4·442,86/219,26 = 2,8277 ≥ 1,4 → UYGUN
+
+7. Yüzey basıncı (DIN 3990-2)
+-----------------------------
+ZH = √[2·cos(βb)·cos(αwt)/(cos²(αt)·sin(αwt))]
+   = √[2·cos(0,0000°)·cos(20,0000°)/(cos(20,0000°)²·sin(20,0000°))] = 2,4946 (hesaplandı)
+ZE = √{1/(π·[(1 − ν1²)/E1 + (1 − ν2²)/E2])}
+   = √(1/(π·[(1 − 0,3²)/206000 + (1 − 0,3²)/206000])) = 189,812 √MPa (hesaplandı)
+Zβ = √cos(β) = √(cos(0°)) = 1,0000 (hesaplandı)
+Yuvarlanma noktasındaki eğrilik yarıçapları: ρC = (db/2)·tan(αwt)
+  ρC1 = 56,3816/2·tan(20,0000°) = 10,2606 mm; ρC2 = 171,9637/2·tan(20,0000°) = 31,2948 mm
+ZB ve ZD: yuvarlanma noktasından tek çift kavramanın iç (B, pinyon) ve dış (D, çark) noktasına geçiş (hesaplandı)
+  eğrilik yarıçapları: ρB1 = sE − pet, ρB2 = Y − ρB1; ρD1 = sA + pet, ρD2 = Y − ρD1
+  ρB1 = 17,1546 − 8,8564 = 8,2982 mm; ρB2 = 41,5554 − 8,2982 = 33,2573 mm
+  ρD1 = 2,3462 + 8,8564 = 11,2026 mm; ρD2 = 41,5554 − 11,2026 = 30,3529 mm
+  M1 = √[ρC1·ρC2/(ρB1·ρB2)] = √[10,2606·31,2948/(8,2982·33,2573)] = 1,0787
+  ZB = max[1; M1 − min(εβ; 1)·(M1 − 1)] = max[1; 1,0787 − min(0,0000; 1)·(1,0787 − 1)] = 1,0787
+  M2 = √[ρC1·ρC2/(ρD1·ρD2)] = √[10,2606·31,2948/(11,2026·30,3529)] = 0,9718
+  ZD = max[1; M2 − min(εβ; 1)·(M2 − 1)] = max[1; 0,9718 − min(0,0000; 1)·(0,9718 − 1)] = 1
+pH0 = ZH·ZE·Zε·Zβ·√[Ft/(d1·b)·(u + 1)/u]
+    = 2,4946·189,812·0,8809·1,0000·√[3270,31/(60,0000·30)·(3,05000 + 1)/3,05000] = 647,858 MPa
+pH = Z·pH0·√(KA·KV·KHβ·KHα), Z pinyonda ZB, çarkta ZD
+  pinyon: 1,0787·647,858·√(1,25·1,3313·1,25·1,1) = 1057,10 MPa
+  çark  : 1·647,858·√(1,25·1,3313·1,25·1,1) = 980,001 MPa
+ZL = 1 (varsayılan)
+ZV = 1 (varsayılan)
+ZR = 1 (varsayılan)
+ZNT = 1 (varsayılan)
+ZW = 1 (varsayılan)
+ZX = 1 (varsayılan)
+pH_em = pHlim/SHmin·ZNT·ZL·ZV·ZR·ZW·ZX
+  pinyon: 1300/1,2·1·1·1·1·1·1 = 1083,33 MPa
+  çark  : 1300/1,2·1·1·1·1·1·1 = 1083,33 MPa
+SH = SHmin·pH_em/pH
+  pinyon: 1,2·1083,33/1057,10 = 1,2298 ≥ 1,2 → UYGUN
+  çark  : 1,2·1083,33/980,001 = 1,3265 ≥ 1,2 → UYGUN
+
+8. Gerekli modül
+----------------
+Modül formülünden (b sabit); faktörler mn = 3 mm'deki değerleriyle, SF ve SH iki dişlinin küçüğü.
+dibe göre: mn·(SFmin/SF)^(1/2) = 3·(1,4/2,5701)^(1/2) = 2,2142 mm
+yüzeye göre: mn·(SHmin/SH) = 3·(1,2/1,2298) = 2,9273 mm
+
+9. Özet
+-------
+mn = 3 mm, b = 30 mm, a = 121,500 mm, u = 3,050, εα = 1,672, εβ = 0,000
+Büyüklük            Pinyon     Çark
+Malzeme            16MnCr5  16MnCr5
+Diş sayısı z            20       61
+Profil kaydırma x   0,0000   0,0000
+d [mm]              60,000  183,000
+da [mm]             66,000  189,000
+df [mm]             52,500  175,500
+Kütle [kg]           0,656    6,169
+n [d/dk]            1460,0    478,7
+T [N·m]              98,11   299,23
+σF [MPa]             241,2    219,3
+σF_em [MPa]          442,9    442,9
+SF (en az 1,4)       2,570    2,828
+pH [MPa]            1057,1    980,0
+pH_em [MPa]         1083,3   1083,3
+SH (en az 1,2)       1,230    1,327
+Durum                UYGUN    UYGUN
+
+Varsayımlar:
+  • Sürekli çalışma (sonsuz ömür) ve sabit yük; zamanla değişen yük KA ile hesaba girer.
+  • Tablodaki malzemede mukavemet aralığının alt sınırı kullanılır.
+  • Ölçüler boşluksuz anma ölçüleridir; diş kalınlığı payı ve yan boşluk yok.
+  • Dişliler dolu gövdelidir; feder yuvasıyla diş dibi arasındaki kalınlık denetlenmez.
+  • Kütle, gövdesi boşaltılmamış (düz disk) dişli içindir.
+  • KHβ = 1,25 rijit mil ve yatak içindir; esnek milde ya da konsol dişlide factors.kh_beta girin.
+  • Yağ ve yüzey pürüzlülüğü girilmedi: ZL = ZV = ZR = 1.
+  • Kapsam dışı: iç dişli, konik dişli, sonsuz vida, planet dişli; yenme (scuffing), aşınma ve ısınma hesaplanmaz.
+
+SONUÇ: UYGUN

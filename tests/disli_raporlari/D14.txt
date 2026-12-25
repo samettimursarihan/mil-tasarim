@@ -1,0 +1,48 @@
+================================================================
+DİŞLİ ÇİFTİ HESABI (diş dibi ve yüzey basıncı)
+================================================================
+Pinyondaki tork T1 = 5000000 N·m, pinyonun devri n1 = 10 d/dk
+Diş sayıları: z1 = 20 (pinyon), z2 = 40 (çark); düz dişli; αn = 20°; kalite 9 (DIN 3961)
+Modül ve genişlik: modülü program seçer, genişlik oranı ψ = b/(π·mn) = 5
+Profil kaydırma: x1 = 0, x2 = 0
+Takım: hf = 1,25, ρf = 0,375 (mn'in katı)
+  E = π/4 − hf·tan(αn) − (1 − sin(αn))·ρf/cos(αn) = π/4 − 1,25·tan(20°) − (1 − sin(20°))·0,375/cos(20°) = 0,06786
+Pinyon: GG-25: kır dökme demir; σFM = 110 MPa; pHlim = 360 MPa (tablodan); E = 118 GPa, ν = 0,3, ρ = 7200 kg/m³; sertleştirilmemiş, YX grubu döküm
+Çark: GG-25: kır dökme demir; σFM = 110 MPa; pHlim = 360 MPa (tablodan); E = 118 GPa, ν = 0,3, ρ = 7200 kg/m³; sertleştirilmemiş, YX grubu döküm
+KA = 1,5 (girildi)
+Hedef emniyet: SFmin = 1,4, SHmin = 1,2; dişler tek yönde zorlanıyor
+
+1. Tork ve hız
+--------------
+T1 = 5000000 N·m = 5000000000,00 N·mm (girildi)
+u = z2/z1 = 40/20 = 2,00000
+n2 = n1/u = 10/2,00000 = 5,00000 d/dk
+T2 = T1·u = 5000000,00·2,00000 = 10000000,00 N·m (kayıpsız)
+
+2. Modül seçimi
+---------------
+DIN 780, 1. seri küçükten büyüğe denenir; bütün hesap her modülde yeniden yapılır.
+Aranan: iki dişlide de SF ≥ 1,4 ve SH ≥ 1,2
+b = ψ·π·mn, tam mm'ye yukarı yuvarlanır.
+m [mm]  b [mm]    a [mm]  v [m/s]    SF1    SF2    SH1    SH2     Durum
+     1      16    30,000    0,010  0,000  0,000  0,000  0,000  YETERSİZ
+  1,25      20    37,500    0,013  0,000  0,000  0,001  0,001  YETERSİZ
+   1,5      24    45,000    0,016  0,000  0,000  0,001  0,001  YETERSİZ
+     2      32    60,000    0,021  0,000  0,000  0,001  0,001  YETERSİZ
+   2,5      40    75,000    0,026  0,000  0,000  0,002  0,002  YETERSİZ
+     3      48    90,000    0,031  0,000  0,000  0,002  0,003  YETERSİZ
+     4      63   120,000    0,042  0,000  0,000  0,004  0,004  YETERSİZ
+     5      79   150,000    0,052  0,000  0,000  0,005  0,005  YETERSİZ
+     6      95   180,000    0,063  0,000  0,000  0,007  0,007  YETERSİZ
+     8     126   240,000    0,084  0,000  0,000  0,010  0,011  YETERSİZ
+    10     158   300,000    0,105  0,000  0,001  0,015  0,015  YETERSİZ
+    12     189   360,000    0,126  0,001  0,001  0,019  0,020  YETERSİZ
+    16     252   480,000    0,168  0,002  0,002  0,029  0,031  YETERSİZ
+    20     315   600,000    0,209  0,003  0,003  0,041  0,044  YETERSİZ
+    25     393   750,000    0,262  0,006  0,006  0,057  0,061  YETERSİZ
+    32     503   960,000    0,335  0,012  0,013  0,083  0,088  YETERSİZ
+    40     629  1200,000    0,419  0,023  0,025  0,116  0,123  YETERSİZ
+    50     786  1500,000    0,524  0,045  0,048  0,162  0,172  YETERSİZ
+Serideki hiçbir modül yetmiyor.
+
+SONUÇ: YETERSİZ

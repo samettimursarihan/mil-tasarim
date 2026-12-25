@@ -175,12 +175,13 @@ class _CalcBlock(Preformatted):
 
     @classmethod
     def from_report(cls, block: list[str]) -> _CalcBlock:
-        """'=' ya da '≤' ile başlayan ve alt satıra taşan satırlar üsttekinden, liste ilk öğesinden ayrılmaz."""
+        """'=' ya da '≤' ile başlayan ve alt satıra taşan satırlar üsttekinden, liste ilk öğesinden, `joined` işaretli
+        satır üstündekinden ayrılmaz."""
         marked = []
         above = ""
         for line in block:
             text = line.strip()
-            free = bool(text) and text[0] not in "=≤" and not above.endswith(":")
+            free = bool(text) and text[0] not in "=≤" and not above.endswith(":") and not getattr(line, "joined", False)
             marked += [(part, free and i == 0) for i, part in enumerate(_wrap(line))]
             above = text
         return cls(marked)
