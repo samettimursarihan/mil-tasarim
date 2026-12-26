@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 
 from shaft_sizing.report import fmt, fmt_signed
+from shaft_sizing.text_report import JoinedLine, Out, Section, _deg, _formula, _table, plain, print_sections
+from shaft_sizing.text_report import significant as _sig
 
 from .design import (
     COMPUTED,
@@ -18,14 +20,12 @@ from .design import (
     tip_limit,
 )
 from .body import MIN_RIM, RIM_CONSTANTS, RIM_FAIL, RIM_OK, THIN_RIM, bore_reach, keyway_area, keyway_size, rim_state
-from .formatting import plain, significant as _sig
 from .geometry import involute, tool_tip_half_width
 from .models import GEAR_NAMES, WARNING, GearDesign, GearMaterial, GearPairInput, GearPairResult, Pair
 from .strength import low_load_rule
 from .tables import KV_CONSTANTS, QUALITY_FACTORS, SIZE_FACTORS
 from .transfer import shaft_values
 
-Out = Callable[[str], None]
 NAMES = tuple(n.capitalize() for n in GEAR_NAMES)
 SIZE_CLASS_NAMES = {"normal": "normal", "hard": "sert", "cast": "döküm"}
 
@@ -48,10 +48,6 @@ OUT_OF_SCOPE = ("Kapsam dışı: iç dişli, konik dişli, sonsuz vida, planet d
 
 # ------------------------------------------------------------------ yazım yardımcıları
 
-def _deg(angle: float, digits: int = 4) -> str:
-    return f"{fmt(math.degrees(angle), digits)}°"
-
-
 def exact_deg(angle: float) -> str:
     """Girilen açı, gereksiz sıfır yazmadan."""
     return f"{plain(round(math.degrees(angle), 6))}°"
@@ -59,33 +55,6 @@ def exact_deg(angle: float) -> str:
 
 def _signed(value: float, digits: int = 4) -> str:
     return fmt_signed(value, digits)
-
-
-def _heading(out: Out, text: str) -> None:
-    out("")
-    out(text)
-    out("-" * len(text))
-
-
-class JoinedLine(str):
-    """Üstündekinden ayrılmayan satır (tablo satırı, formülün altındaki sayılar); PDF'te sayfa bununla başlamaz."""
-    joined = True
-
-
-def _table(out: Out, rows: Sequence[Sequence[str]], left: int = 1) -> None:
-    """Sütunları hizalı tablo; ilk `left` sütun sola, ötekiler sağa dayalı."""
-    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
-    for number, row in enumerate(rows):
-        cells = [c.ljust(w) if i < left else c.rjust(w) for i, (c, w) in enumerate(zip(row, widths))]
-        text = "  ".join(cells).rstrip()
-        out(JoinedLine(text) if number else text)
-
-
-def _formula(out: Out, name: str, formula: str, *steps: str, indent: str = "") -> None:
-    """'ad = formül' satırı, altında '= sayılar = sonuç' satırları."""
-    out(f"{indent}{name} = {formula}")
-    for step in steps:
-        out(f"{indent}{' ' * len(name)} = {step}")
 
 
 def _pair_steps(out: Out, name: str, formula: str, steps: Sequence[str], indent: str = "") -> None:
@@ -763,9 +732,6 @@ def assumption_lines(inp: GearPairInput) -> list[str]:
     return [*ASSUMPTIONS, *body, PLAIN_DISC, *([RIGID_SHAFT] if inp.factors.kh_beta is None else []), *([NO_LUBRICATION] if no_oil else []), OUT_OF_SCOPE]
 
 
-Section = tuple[str, Callable[[Out], None]]
-
-
 def calculation_sections(design: GearDesign) -> list[Section]:
     """Hesap bölümleri sırayla: (numarasız başlık, satırları yazan fonksiyon)."""
     inp, r = design.inp, design.result
@@ -784,13 +750,6 @@ def calculation_sections(design: GearDesign) -> list[Section]:
             ("Gerekli modül", lambda out: _print_required_module(inp, r, out)),
         ]
     return sections
-
-
-def print_sections(sections: Sequence[Section], out: Out) -> None:
-    """Bölümleri kesintisiz numarayla yazar."""
-    for number, (title, body) in enumerate(sections, start=1):
-        _heading(out, f"{number}. {title}")
-        body(out)
 
 
 def print_gear_report(design: GearDesign, out: Out = print) -> None:

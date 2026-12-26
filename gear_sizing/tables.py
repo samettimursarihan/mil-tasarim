@@ -4,11 +4,8 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
 
 import yaml
-
-from shaft_sizing.fatigue_tables import ascii_key
 
 from .models import GearMaterial
 
@@ -56,13 +53,6 @@ def width_ratio_limit(quality: int) -> float:
 
 def application_factor(driver: str, machine: str) -> float:
     return APPLICATION_FACTORS[machine][DRIVERS.index(driver)]
-
-
-def find_name(name: Any, names: tuple[str, ...]) -> str | None:
-    """Listedeki yazılışı; büyük/küçük harf ve Türkçe harfsiz yazım fark etmez. Yoksa None."""
-    if not isinstance(name, str):
-        return None
-    return {ascii_key(n): n for n in names}.get(ascii_key(name))
 
 
 def _range(value: float | list[float]) -> tuple[float, float]:

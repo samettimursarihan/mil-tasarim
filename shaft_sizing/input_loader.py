@@ -215,14 +215,26 @@ def _parse_extra_loads(data: Any) -> tuple[ExtraLoadInput, ...]:
     return tuple(loads)
 
 
+# Başka programların dosyaları: üst düzeydeki alan → (tasarımın adı, programı)
+DESIGN_KINDS = {"gear_pair": ("dişli", "gear_sizing"), "belt_drive": ("kayış-kasnak", "belt_sizing"),
+                "bearings": ("mil", "shaft_sizing"), "elements": ("mil", "shaft_sizing")}
+
+
+def refuse_other_design(data: Any, *fields: str) -> None:
+    """Dosyada başka bir programın alanlarından (fields) biri varsa doğru programı yazan hata."""
+    for field in fields:
+        if isinstance(data, dict) and field in data:
+            name, program = DESIGN_KINDS[field]
+            raise InputError(f"Bu bir {name} tasarımı; python -m {program} ile açın.")
+
+
 def parse_input(data: Any, base_dir: str | Path | None = None) -> ShaftInput:
     """YAML'dan okunmuş sözlüğü doğrular ve SI birimli ShaftInput döndürür.
 
     Elemanlar 'elements' listesiyle ya da eski biçimde 'gear' ve 'coupling' ile verilir; ikisi de aynı
     modele çevrilir. base_dir: göreli katalog yolları bu klasöre göre çözülür (varsayılan: çalışma klasörü).
     """
-    if isinstance(data, dict) and "gear_pair" in data:
-        raise InputError("Bu bir dişli tasarımı; python -m gear_sizing ile açın.")
+    refuse_other_design(data, "gear_pair", "belt_drive")
     listed = isinstance(data, dict) and "elements" in data
     if listed and (old := [k for k in ("gear", "coupling") if k in data]):
         raise InputError(f"'elements' ile {' ve '.join(repr(k) for k in old)} birlikte kullanılamaz. "

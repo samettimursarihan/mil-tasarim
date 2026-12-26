@@ -24,6 +24,7 @@ from shaft_sizing.form_data import (
     is_blank,
     is_positive,
 )
+from shaft_sizing.input_checks import REPORT_FIELDS, find_name
 from shaft_sizing.input_loader import AUTO, DesignError, InputError, is_auto
 
 from .body import keyway_size
@@ -34,7 +35,6 @@ from .input_loader import (
     OPTIONAL,
     POSITIVE,
     POSITIVE_PAIRS,
-    REPORT_FIELDS,
     REQUIRED,
     REVERSING_ROOT_SAFETY,
     ROOT,
@@ -43,7 +43,7 @@ from .input_loader import (
     parse_gear_input,
 )
 from .models import GEAR_NAMES, Tool
-from .tables import DRIVERS, MACHINES, find_name, materials
+from .tables import DRIVERS, MACHINES, materials
 
 GEARS = ("pinion", "wheel")
 TITLES = tuple(name.capitalize() for name in GEAR_NAMES)
