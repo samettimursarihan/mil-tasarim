@@ -70,6 +70,8 @@ def test_module_selection_skips_the_corner(monkeypatch):
     assert d.candidates[0].failures == (MESSAGE,)
     text = [line for line in lines(data) if "0,5 mm" in line and "köşe" in line]
     assert len(text) == 1, text
+    monkeypatch.setattr("gear_sizing.design.MODULE_SERIES", (0.5,))         # hiçbiri yetmese de nedeni yazılır
+    assert design(data).result is None and text[0] in lines(data) and "Serideki hiçbir modül yetmiyor." in lines(data)
 
 
 def test_mass_with_a_small_rim():

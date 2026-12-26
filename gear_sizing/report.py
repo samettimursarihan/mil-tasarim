@@ -211,14 +211,14 @@ def _print_selection(design: GearDesign, out: Out) -> None:
     if design.inp.width_ratio is not None:
         out("b = ψ·π·mn, tam mm'ye yukarı yuvarlanır.")
     _table(out, [candidate_columns(design.inp), *candidate_rows(design)], left=0)
+    for c in design.candidates:
+        for i, name in enumerate(GEAR_NAMES):
+            if c.corner[i] and rim_state(c.rim[i], c.tooth_height) != RIM_FAIL:
+                out(f"mn = {plain(c.module)} mm: {name}da feder yuvasının köşesi diş dibine ulaşıyor "
+                    f"({corner_text(design.inp, c.df[i], i)}).")
     if design.result is None:
         out(NO_MODULE)
     else:
-        for c in design.candidates:
-            for i, name in enumerate(GEAR_NAMES):
-                if c.corner[i] and rim_state(c.rim[i], c.tooth_height) != RIM_FAIL:
-                    out(f"mn = {plain(c.module)} mm: {name}da feder yuvasının köşesi diş dibine ulaşıyor "
-                        f"({corner_text(design.inp, c.df[i], i)}).")
         out(f"Seçilen modül: mn = {plain(design.result.module)} mm. Bundan sonraki bölümler bu modülle.")
 
 
