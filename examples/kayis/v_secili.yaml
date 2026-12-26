@@ -1,0 +1,10 @@
+# Kesiti, çapları ve eksen aralığı verilmiş dar V kayışı
+belt_drive:
+  type: v
+  power_kw: 30
+  speed_rpm: 1470
+  profile: SPB
+  small_diameter_mm: 200
+  large_diameter_mm: 500
+  center_distance_mm: 900          # en yakın standart boy seçilir, gerçek eksen aralığı ondan bulunur
+  service: {driver: ağır kalkış, machine: ağır, hours_per_day: 16}

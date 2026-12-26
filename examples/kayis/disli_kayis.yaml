@@ -1,0 +1,7 @@
+# Dişli kayış; hatveyi, diş sayılarını ve genişliği program seçer
+belt_drive:
+  type: timing
+  power_kw: 4
+  speed_rpm: 1450
+  ratio: 2
+  service: {driver: normal kalkış, machine: normal, hours_per_day: 12}

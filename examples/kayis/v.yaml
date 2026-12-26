@@ -1,0 +1,7 @@
+# Elektrik motorundan kompresöre dar V kayışı; kesiti, çapları ve kayış sayısını program seçer
+belt_drive:
+  type: v                          # flat (düz), v (dar V), timing (dişli)
+  power_kw: 11
+  speed_rpm: 1450                  # küçük kasnağın devri
+  ratio: 2.5                       # büyük çap / küçük çap
+  service: {driver: normal kalkış, machine: ağır, hours_per_day: 12}

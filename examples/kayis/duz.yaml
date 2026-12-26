@@ -1,0 +1,11 @@
+# Düz kayış; genişliği program seçer
+belt_drive:
+  type: flat
+  power_kw: 18.5
+  speed_rpm: 970
+  small_diameter_mm: 250
+  ratio: 2.8
+  center_distance_mm: 1300
+  material: Kösele HG
+  thickness_mm: 7
+  service: {driver: normal kalkış, machine: normal, hours_per_day: 8}

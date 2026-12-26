@@ -1,0 +1,12 @@
+# Düz kayış malzemeleri. stress: emniyetli çekme gerilmesi σem, eb: eğilmedeki elastiklik modülü Eb, e: çekmedeki
+# elastiklik modülü E (yoksa yazılmaz) [MPa]; rho: yoğunluk ρ [kg/m³]; mu: sürtünme katsayısı μ; v_max: en büyük hız
+# [m/s]; f_max: en büyük eğilme frekansı [1/s].
+# Kaynakta aralık olan Eb'nin üst, E'nin alt sınırı alındı; μ ihtiyatlı seçildi.
+materials:
+  - {name: Kösele HG,      stress: 4.5, eb: 70, e: 450, rho: 900,  mu: 0.30, v_max: 50, f_max: 25}
+  - {name: Kösele G,       stress: 4.5, eb: 80, e: 350, rho: 950,  mu: 0.30, v_max: 40, f_max: 10}
+  - {name: Kösele S,       stress: 4,   eb: 90, e: 250, rho: 1000, mu: 0.30, v_max: 30, f_max: 5}
+  - {name: Kauçuk-pamuk,   stress: 4,   eb: 50, e: 350, rho: 1200, mu: 0.35, v_max: 40, f_max: 30}
+  - {name: Balata-pamuk,   stress: 4.5, eb: 50, e: 350, rho: 1250, mu: 0.35, v_max: 40, f_max: 30}
+  - {name: Balata-kordon,  stress: 5.5, eb: 30,         rho: 1250, mu: 0.35, v_max: 40, f_max: 20}
+  - {name: Pamuk,          stress: 4,   eb: 40, e: 350, rho: 1300, mu: 0.30, v_max: 40, f_max: 30}
