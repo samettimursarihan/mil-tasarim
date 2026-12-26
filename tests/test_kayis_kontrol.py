@@ -301,3 +301,27 @@ def test_belt_that_slips_completely():
     r = found.result
     assert r.creep > 1 and r.ratio == 2 and r.rpm == (100, 50) and found.status == "YETERSİZ"
     assert [f.partition(":")[0] for f in r.failures] == ["gerilme", "elastik kayma"]
+
+
+@pytest.mark.parametrize("power, slips", [(20, False), (40, True)])
+def test_creep_reaches_one(power, slips):
+    """ψ, 1'i geçer geçmez kayma formülü bırakılır."""
+    r = design(belt(f"type: flat, power_kw: {power}, speed_rpm: 100, small_diameter_mm: 100, ratio: 2, width_mm: 100, "
+                    "material: Kösele HG, thickness_mm: 1, service_factor: 1")).result
+    assert (r.creep > 1) == slips and r.creep < 2
+    assert r.ratio == pytest.approx(2 if slips else 2 / (1 - r.creep))
+
+
+def test_large_pulley_is_never_smaller_than_the_small_one():
+    r = design(changed(FLAT, small_diameter_mm=143, large_diameter_mm=..., ratio=1)).result
+    assert r.diameter == (143, 160)                      # en yakını 140, ama d2 ≥ d1
+
+
+def test_automatic_distance_is_rounded_up():
+    r = design(changed(FLAT, small_diameter_mm=143.2, center_distance_mm="auto")).result
+    assert r.center_distance == 344                      # 143,2 + 200 = 343,2
+
+
+def test_smallest_diameter_of_the_profile_is_tried():
+    v = belt("type: v, power_kw: 400, speed_rpm: 1450, small_diameter_mm: 224, ratio: 2, service_factor: 1")
+    assert attempts(v)[0] == ("SPC", 224)

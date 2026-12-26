@@ -184,6 +184,14 @@ def test_selection_section():
     assert "Bu devir için zmin'i olmayan hatve atlanır: XXH." in fast
 
 
+def test_width_table_and_center_distance():
+    lines = section(report(example("disli_kayis")), "4. Kayış genişliği")
+    marked = [line.split() for line in lines if "← seçilen" in line]
+    assert [row[0] for row in marked] == ["50,8"]
+    assert [line.split()[0] for line in lines if re.match(r"  +\d", line)] == ["19,1", "25,4", "38,1", "50,8", "76,2"]
+    assert "a, L(a) = 762 mm denkleminin çözümüdür (sayısal): a = 206,3339 mm > a_min" in report(example("disli_kayis"))
+
+
 def test_problems_in_the_table():
     found = design(belt("type: v, power_kw: 5, speed_rpm: 1450, small_diameter_mm: 250, ratio: 3, service_factor: 1"))
     first = candidate_rows(found)[0]
@@ -196,6 +204,8 @@ def test_checks_and_notices():
     assert lines[1] == "hız: V = 12,697 ≤ Vmax = 50 m/s → uygun"
     assert section(report(example("v")), "6. Kontroller")[0] == "kayış sayısı: gerekli z = 4,923 ≤ zmax = 5 adet → uygun"
     assert section(report(belt(SEVERAL["az kayış"])), "5. Kontroller")[0].endswith("> z = 2 adet → SAĞLANMIYOR")
+    weak = section(report(belt(SEVERAL["dar dişli"])), "5. Kontroller")[0]
+    assert re.fullmatch(r"güç: kapasite = [\d,]+ < Ph = 6 kW → SAĞLANMIYOR", weak)
     own = section(report(belt(SEVERAL["çapraz tork"])), "5. Kontroller")
     assert own[1].endswith("sınır girilmedi, denetlenmez") and own[2].endswith("sınır girilmedi, denetlenmez")
     kinds = set()
